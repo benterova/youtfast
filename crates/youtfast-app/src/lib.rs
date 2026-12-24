@@ -44,7 +44,7 @@ pub use state::{
     AccountState, Page, PlayerMenu, PlaylistAdvance, RECENT_SEARCHES_LIMIT, State, SyncStatus,
     apply_sidebar_action, sidebar_uses_automatic_rail,
 };
-pub use tablet::{Tab, Tablet};
+pub use tablet::Tablet;
 pub use watch::failure_message;
 pub use youtfast_backend::YouTubeRequestStatus;
 

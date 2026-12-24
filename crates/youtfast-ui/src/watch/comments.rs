@@ -16,6 +16,11 @@ pub(super) fn comments(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     if details.comments_token.is_none() && details.comment_count.is_none() {
         return;
     }
+    // The tablet's panel has its own heading.
+    if state.tablet.on {
+        comment_list(ui, state, actions);
+        return;
+    }
     ui.add_space(24.0);
     let count = details
         .comment_count
@@ -31,54 +36,59 @@ pub(super) fn comments(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         None => tr(locale, "Comments").into_owned(),
     };
     widgets::section(ui, &state.palette, &title, None, |ui| {
-        match &state.comments {
-            Fetch::Idle => {}
-            Fetch::Loading => widgets::loading(ui, &state.palette, "comments", locale),
-            Fetch::Failed(error) => results::failed(ui, state, error, actions),
-            Fetch::Ready(rows) => {
-                if rows.is_empty() {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(16.0);
-                        ui.label(
-                            RichText::new(tr(locale, "No comments yet"))
-                                .font(theme::semibold(16.0))
-                                .color(state.palette.text),
-                        );
-                        ui.label(
-                            RichText::new(tr(locale, "Nobody has commented on this video."))
-                                .font(theme::regular(14.0))
-                                .color(state.palette.secondary),
-                        );
-                    });
-                }
-                ui.add_space(8.0);
-                let heights = Heights::for_pass(ui.ctx());
-                comment_rows(ui, state, rows, 40.0, &heights, actions);
-                // The tail row: the page on its way, a failed page's
-                // retry, or the button.
-                match &state.comments_more {
-                    Fetch::Loading => widgets::loading(ui, &state.palette, "comments", locale),
-                    Fetch::Failed(error) => {
-                        ui.label(
-                            RichText::new(youtfast_i18n::message(locale, error))
-                                .font(theme::regular(14.0))
-                                .color(state.palette.red),
-                        );
-                        if crate::youtube_pause::request_button(ui, state, "Retry") {
-                            actions.push(Action::LoadMoreComments);
-                        }
+        comment_list(ui, state, actions);
+    });
+}
+
+fn comment_list(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    let locale: Locale = state.settings.language;
+    match &state.comments {
+        Fetch::Idle => {}
+        Fetch::Loading => widgets::loading(ui, &state.palette, "comments", locale),
+        Fetch::Failed(error) => results::failed(ui, state, error, actions),
+        Fetch::Ready(rows) => {
+            if rows.is_empty() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new(tr(locale, "No comments yet"))
+                            .font(theme::semibold(16.0))
+                            .color(state.palette.text),
+                    );
+                    ui.label(
+                        RichText::new(tr(locale, "Nobody has commented on this video."))
+                            .font(theme::regular(14.0))
+                            .color(state.palette.secondary),
+                    );
+                });
+            }
+            ui.add_space(8.0);
+            let heights = Heights::for_pass(ui.ctx());
+            comment_rows(ui, state, rows, 40.0, &heights, actions);
+            // The tail row: the page on its way, a failed page's
+            // retry, or the button.
+            match &state.comments_more {
+                Fetch::Loading => widgets::loading(ui, &state.palette, "comments", locale),
+                Fetch::Failed(error) => {
+                    ui.label(
+                        RichText::new(youtfast_i18n::message(locale, error))
+                            .font(theme::regular(14.0))
+                            .color(state.palette.red),
+                    );
+                    if crate::youtube_pause::request_button(ui, state, "Retry") {
+                        actions.push(Action::LoadMoreComments);
                     }
-                    _ => {
-                        if state.comments_next.is_some()
-                            && crate::youtube_pause::request_button(ui, state, "Load more")
-                        {
-                            actions.push(Action::LoadMoreComments);
-                        }
+                }
+                _ => {
+                    if state.comments_next.is_some()
+                        && crate::youtube_pause::request_button(ui, state, "Load more")
+                    {
+                        actions.push(Action::LoadMoreComments);
                     }
                 }
             }
         }
-    });
+    }
 }
 
 /// The rows a long comment shows until "Read more".

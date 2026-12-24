@@ -1,21 +1,26 @@
 //! The watch page for a finger: the video stays, what is about it and the lists scroll beside or under it.
 
-use egui::{Align2, CornerRadius, Id, Margin, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
-use youtfast_app::{Action, State, Tab};
+use egui::{Align2, CornerRadius, Margin, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
+use youtfast_app::{Action, State};
+use youtfast_appearance::icons::Icon;
 use youtfast_appearance::theme;
-use youtfast_core::model::Fetch;
+use youtfast_core::model::{Fetch, Span, Video};
 use youtfast_core::util;
 use youtfast_i18n::gettext as tr;
 use youtfast_mpv::{Status, VideoSurface};
 
 use super::comments::comments;
-use super::queue::{queue, related, up_next};
+use super::queue::queue;
 use super::video::details;
 use crate::tablet::layout;
 use crate::{player, results, widgets};
 
 const MARGIN: f32 = 16.0;
-const TABS: f32 = 52.0;
+/// Around the lists, whose rows have room of their own.
+const NARROW: f32 = 8.0;
+const HEADING: f32 = 56.0;
+/// The narrowest card of a video. Two fit an upright tablet.
+const CARD: f32 = 300.0;
 
 pub(crate) fn show_tablet(
     ui: &mut Ui,
@@ -32,6 +37,7 @@ pub(crate) fn show_tablet(
         .show(ui, |ui| {
             let window = ui.max_rect();
             let place = layout::watch(window, state.settings.theater);
+            let commenting = state.tablet.comments.as_deref() == Some(watching.id.as_str());
             if place.scrolls {
                 let page = ScrollArea::vertical()
                     .id_salt(("tablet-theatre", &watching.id))
@@ -42,12 +48,18 @@ pub(crate) fn show_tablet(
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.vertical(|ui| {
                             ui.set_width(place.about.width());
-                            inset(ui, |ui| details(ui, state, &watching, status, actions));
+                            inset(ui, MARGIN, |ui| {
+                                about(ui, state, &watching, status, commenting, actions);
+                            });
                         });
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
-                            tabs(ui, state);
-                            inset(ui, |ui| lists(ui, state, actions));
+                            if commenting {
+                                heading(ui, state);
+                                inset(ui, MARGIN, |ui| all_comments(ui, state, actions));
+                            } else {
+                                inset(ui, NARROW, |ui| suggestions(ui, state, actions));
+                            }
                         });
                     });
                     player::player_tablet(ui, video, state, status, surface, false, actions);
@@ -55,31 +67,35 @@ pub(crate) fn show_tablet(
                 return;
             }
             player::player_tablet(ui, place.video, state, status, surface, false, actions);
+            let under = place.side.is_none();
             part(ui, place.about, |ui| {
-                let about = ScrollArea::vertical()
+                if under && commenting {
+                    comments_panel(ui, state, &watching, actions);
+                    return;
+                }
+                let page = ScrollArea::vertical()
                     .id_salt(("tablet-about", &watching.id))
                     .auto_shrink(false);
-                about.show(ui, |ui| {
-                    inset(ui, |ui| details(ui, state, &watching, status, actions));
-                    if place.side.is_none() {
-                        tabs(ui, state);
-                        inset(ui, |ui| lists(ui, state, actions));
+                page.show(ui, |ui| {
+                    inset(ui, MARGIN, |ui| {
+                        about(ui, state, &watching, status, commenting, actions);
+                    });
+                    if under {
+                        inset(ui, NARROW, |ui| suggestions(ui, state, actions));
                     }
                 });
             });
             if let Some(side) = place.side {
                 part(ui, side, |ui| {
-                    tabs(ui, state);
-                    let lists_id = (
-                        "tablet-side",
-                        &watching.id,
-                        state.tablet.tab == Tab::Comments,
-                    );
+                    if commenting {
+                        comments_panel(ui, state, &watching, actions);
+                        return;
+                    }
                     ScrollArea::vertical()
-                        .id_salt(lists_id)
+                        .id_salt(("tablet-side", &watching.id))
                         .auto_shrink(false)
                         .show(ui, |ui| {
-                            inset(ui, |ui| lists(ui, state, actions));
+                            inset(ui, NARROW, |ui| suggestions(ui, state, actions));
                         });
                 });
             }
@@ -108,82 +124,206 @@ fn part(ui: &mut Ui, rect: Rect, contents: impl FnOnce(&mut Ui)) {
     contents(&mut part);
 }
 
-fn inset(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    let margin = Margin::same(MARGIN as i8);
+fn inset(ui: &mut Ui, margin: f32, contents: impl FnOnce(&mut Ui)) {
+    let margin = Margin::same(margin as i8);
     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.set_width(ui.available_width());
         contents(ui);
     });
 }
 
-/// "Up next" and "Comments", each half the width.
-fn tabs(ui: &mut Ui, state: &mut State) {
-    let locale = state.settings.language;
-    let palette = state.palette;
-    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), TABS), Sense::hover());
-    let count = state
-        .details
-        .ready()
-        .and_then(|details| details.comment_count);
-    let comments = tr(locale, "Comments");
-    let comments = match count {
-        Some(count) => format!("{comments}  {}", util::compact(count)),
-        None => comments.into_owned(),
+/// The title, the channel and its actions, the description, then the card that opens the comments.
+fn about(
+    ui: &mut Ui,
+    state: &mut State,
+    watching: &Video,
+    status: Option<&Status>,
+    commenting: bool,
+    actions: &mut Vec<Action>,
+) {
+    details(ui, state, watching, status, actions);
+    if !commenting && comments_card(ui, state) {
+        state.tablet.comments = Some(watching.id.clone());
+    }
+}
+
+fn comments_title(state: &State) -> String {
+    let title = tr(state.settings.language, "Comments");
+    let details = state.details.ready();
+    match details.and_then(|details| details.comment_count) {
+        Some(count) => format!("{title}  {}", util::compact(count)),
+        None => title.into_owned(),
+    }
+}
+
+fn comments_off(state: &State) -> bool {
+    let details = state.details.ready();
+    details
+        .is_some_and(|details| details.comments_token.is_none() && details.comment_count.is_none())
+}
+
+/// "Comments" with their number and the first one in a line. True when it was tapped.
+fn comments_card(ui: &mut Ui, state: &State) -> bool {
+    if state.details.ready().is_none() {
+        return false;
+    }
+    let palette = &state.palette;
+    let off = comments_off(state);
+    ui.add_space(12.0);
+    let first = state.comments.ready().and_then(|rows| rows.first());
+    let height = if first.is_some() { 84.0 } else { 52.0 };
+    let sense = if off { Sense::hover() } else { Sense::click() };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
+    let title = if off {
+        tr(state.settings.language, "Comments are turned off").into_owned()
+    } else {
+        comments_title(state)
     };
-    let next = tr(locale, "Up next").into_owned();
-    for (index, (tab, label)) in [(Tab::UpNext, next), (Tab::Comments, comments)]
-        .into_iter()
-        .enumerate()
-    {
-        let half = vec2(bar.width() / 2.0, bar.height());
-        let rect = Rect::from_min_size(bar.min + vec2(index as f32 * half.x, 0.0), half);
-        let response = ui.interact(rect, Id::new(("tablet-tab", index)), Sense::click());
-        let on = state.tablet.tab == tab;
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, &label)
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &title)
+    });
+    let fill = if response.is_pointer_button_down_on() {
+        palette.surface_hover
+    } else {
+        palette.surface
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(12), fill);
+    let left = rect.left() + 14.0;
+    let color = if off { palette.secondary } else { palette.text };
+    ui.painter().text(
+        pos2(left, rect.top() + 26.0),
+        Align2::LEFT_CENTER,
+        &title,
+        theme::semibold(15.0),
+        color,
+    );
+    if let Some(comment) = first {
+        let avatar = Rect::from_min_size(pos2(left, rect.top() + 46.0), vec2(26.0, 26.0));
+        let author = comment.author.as_deref().unwrap_or("");
+        widgets::avatar(
+            ui,
+            palette,
+            comment.author_avatar.as_deref(),
+            author,
+            avatar,
+        );
+        let text: String = comment.text.iter().map(Span::text).collect();
+        let mut line = egui::text::LayoutJob::simple_singleline(
+            text.split_whitespace().collect::<Vec<_>>().join(" "),
+            theme::regular(14.0),
+            palette.text,
+        );
+        line.wrap =
+            egui::text::TextWrapping::truncate_at_width(rect.right() - avatar.right() - 26.0);
+        let line = ui.painter().layout_job(line);
+        let at = pos2(
+            avatar.right() + 12.0,
+            avatar.center().y - line.size().y / 2.0,
+        );
+        ui.painter().galley(at, line, palette.text);
+    }
+    response.clicked()
+}
+
+/// The comments in place of the suggestions, under a heading that stays.
+fn comments_panel(ui: &mut Ui, state: &mut State, watching: &Video, actions: &mut Vec<Action>) {
+    heading(ui, state);
+    ScrollArea::vertical()
+        .id_salt(("tablet-comments", &watching.id))
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            inset(ui, MARGIN, |ui| all_comments(ui, state, actions));
         });
-        if response.is_pointer_button_down_on() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, palette.surface_hover);
-        }
-        let (font, color) = if on {
-            (theme::semibold(15.0), palette.text)
-        } else {
-            (theme::medium(15.0), palette.secondary)
-        };
-        ui.painter()
-            .text(rect.center(), Align2::CENTER_CENTER, &label, font, color);
-        if on {
-            let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.max);
-            ui.painter()
-                .rect_filled(line, CornerRadius::ZERO, palette.accent);
-        }
-        if response.clicked() {
-            state.tablet.tab = tab;
-        }
+}
+
+fn heading(ui: &mut Ui, state: &mut State) {
+    let palette = state.palette;
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADING), Sense::hover());
+    ui.painter().text(
+        pos2(bar.left() + MARGIN, bar.center().y),
+        Align2::LEFT_CENTER,
+        comments_title(state),
+        theme::bold(17.0),
+        palette.text,
+    );
+    let button = Rect::from_center_size(
+        pos2(bar.right() - HEADING / 2.0, bar.center().y),
+        vec2(HEADING, HEADING),
+    );
+    let mut close = ui.new_child(UiBuilder::new().max_rect(button).layout(
+        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+    ));
+    let label = tr(state.settings.language, "Close");
+    if widgets::icon_button(&mut close, Icon::Close, 20.0, &label).clicked() {
+        state.tablet.comments = None;
     }
     let line = egui::Stroke::new(1.0, widgets::hairline_color(&palette));
     ui.painter().hline(bar.x_range(), bar.bottom(), line);
 }
 
-fn lists(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+fn all_comments(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
-    match state.tablet.tab {
-        Tab::UpNext => {
-            queue(ui, state, actions);
-            up_next(ui, state, false, actions);
-            ui.add_space(16.0);
-            related(ui, state, false, actions);
+    match &state.details {
+        Fetch::Ready(_) if comments_off(state) => {
+            results::nothing(ui, state, &tr(locale, "Comments are turned off"));
         }
-        Tab::Comments => match &state.details {
-            Fetch::Ready(details)
-                if details.comments_token.is_none() && details.comment_count.is_none() =>
-            {
-                results::nothing(ui, state, &tr(locale, "Comments are turned off"));
+        Fetch::Ready(_) => comments(ui, state, actions),
+        Fetch::Failed(error) => results::failed(ui, state, error, actions),
+        _ => widgets::loading(ui, &state.palette, "comments", locale),
+    }
+}
+
+/// What to watch next, without a heading: the list the video came from, then YouTube's suggestions, each video once.
+fn suggested(state: &State) -> Vec<&Video> {
+    let mut seen: std::collections::HashSet<&str> =
+        state.queue.iter().map(|video| video.id.as_str()).collect();
+    if let Some(watching) = &state.watching {
+        seen.insert(&watching.id);
+    }
+    let related = state.details.ready().map(|details| &details.related);
+    let all = state.up_next.iter().chain(related.into_iter().flatten());
+    all.filter(|video| seen.insert(&video.id)).collect()
+}
+
+/// Rows in the column beside the video, large cards where there is room for two.
+fn suggestions(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    queue(ui, state, actions);
+    let videos = suggested(state);
+    let columns = (ui.available_width() / CARD).floor() as usize;
+    if columns < 2 {
+        results::video_rows(ui, state, videos, actions);
+        return;
+    }
+    let locale = state.settings.language;
+    let gap = 8.0;
+    let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
+    for row in videos.chunks(columns) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for video in row {
+                let watched = widgets::watched(state, video);
+                let card = widgets::video_card(ui, state, video, watched, false, width, locale);
+                widgets::video_interactions_at(ui, &card, state, video, None, actions);
             }
-            Fetch::Ready(_) => comments(ui, state, actions),
-            Fetch::Failed(error) => results::failed(ui, state, error, actions),
-            _ => widgets::loading(ui, &state.palette, "comments", locale),
-        },
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video(id: &str) -> Video {
+        Video::from_id(id.into())
+    }
+
+    #[test]
+    fn suggestions_have_each_video_once_and_not_the_one_that_plays() {
+        let mut state = State::default();
+        state.watching = Some(video("a"));
+        state.queue = vec![video("q")].into();
+        state.up_next = vec![video("a"), video("b"), video("b"), video("q")].into();
+        let ids: Vec<_> = suggested(&state).iter().map(|v| v.id.clone()).collect();
+        assert_eq!(ids, ["b"]);
     }
 }

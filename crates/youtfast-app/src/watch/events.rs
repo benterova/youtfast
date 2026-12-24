@@ -1,7 +1,7 @@
 //! What mpv has to say: loads, failures, the end of a video and yt-dlp's
 //! answer.
 
-use super::requests::playback_was_limited;
+use super::requests::{playback_was_limited, quick_route_may_lack};
 use super::{
     App, CachedStreams, Command, Instant, Mpv, PlaybackRequest, PlaylistAdvance, VideoSurface,
     failure_message, mpv, ytdlp,
@@ -136,6 +136,26 @@ impl App {
                             }
                         }
                     }
+                    // The quick route has not every video: ask again by all.
+                    if quick_route_may_lack(failure)
+                        && let Some(player) = &mut self.player
+                    {
+                        let paused = player.status().paused;
+                        match player.retry_thoroughly() {
+                            Ok(true) => {
+                                if paused && let Err(error) = player.set_paused(true) {
+                                    log::warn!("mpv: {error}");
+                                }
+                                request.load = player.load_id();
+                                self.playback_request = Some(request);
+                                log::info!("quick route failed ({failure:?}); trying all");
+                                continue;
+                            }
+                            Ok(false) => {}
+                            Err(error) => log::warn!("mpv: {error}"),
+                        }
+                    }
+                    log::warn!("video did not play ({failure:?})");
                     let enable_captions = request.enable_captions;
                     let intent = request.failed(failure);
                     if failure == mpv::Failure::BotCheck

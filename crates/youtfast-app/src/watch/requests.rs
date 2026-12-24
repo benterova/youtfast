@@ -113,6 +113,22 @@ pub(super) fn playback_was_limited(failure: mpv::Failure) -> bool {
     matches!(failure, mpv::Failure::BotCheck | mpv::Failure::RateLimited)
 }
 
+/// Whether another of YouTube's clients could still have the video: not
+/// when YouTube limits this address, when only signing in helps, or when the
+/// fault is this device's.
+pub(super) fn quick_route_may_lack(failure: mpv::Failure) -> bool {
+    matches!(
+        failure,
+        mpv::Failure::Unavailable
+            | mpv::Failure::Forbidden
+            | mpv::Failure::Extraction
+            | mpv::Failure::YtdlFailed
+            | mpv::Failure::Loading
+            | mpv::Failure::UnknownFormat
+            | mpv::Failure::Other
+    )
+}
+
 /// What the watch page says when a video could not play.
 pub fn failure_message(failure: mpv::Failure) -> &'static str {
     match failure {

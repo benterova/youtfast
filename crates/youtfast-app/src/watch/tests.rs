@@ -1,7 +1,7 @@
 use super::buffer::{BufferStep, stream_limits};
 use super::open::visible_videos;
 use super::preload::new_warm_player;
-use super::requests::{PLAYBACK_PROBE_TIMEOUT, playback_was_limited};
+use super::requests::{PLAYBACK_PROBE_TIMEOUT, playback_was_limited, quick_route_may_lack};
 use super::*;
 use youtfast_storage::settings::PlaybackBuffer;
 use youtfast_youtube::backoff::RequestIntent;
@@ -302,6 +302,12 @@ fn mpv_bot_check_and_429_are_connection_limits_not_generic_playback_failures() {
     assert!(!playback_was_limited(mpv::Failure::Forbidden));
     assert!(!playback_was_limited(mpv::Failure::AgeRestricted));
     assert!(!playback_was_limited(mpv::Failure::YtdlFailed));
+    assert!(quick_route_may_lack(mpv::Failure::Unavailable));
+    assert!(quick_route_may_lack(mpv::Failure::YtdlFailed));
+    assert!(!quick_route_may_lack(mpv::Failure::BotCheck));
+    assert!(!quick_route_may_lack(mpv::Failure::RateLimited));
+    assert!(!quick_route_may_lack(mpv::Failure::AgeRestricted));
+    assert!(!quick_route_may_lack(mpv::Failure::AudioOutput));
 }
 
 #[test]

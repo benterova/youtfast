@@ -533,6 +533,9 @@ impl eframe::App for Demo {
                     );
                 }
                 Action::TogglePause => self.status.paused = !self.status.paused,
+                Action::ToggleDescription => {
+                    self.state.description_open = !self.state.description_open;
+                }
                 Action::ToggleMute => self.status.muted = !self.status.muted,
                 Action::SetSpeed(v) => {
                     let live_edge = youtfast_app::player::at_live_edge(

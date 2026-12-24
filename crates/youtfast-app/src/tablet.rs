@@ -8,19 +8,12 @@ use super::{App, Duration, Instant, Mpv, State};
 /// How long the window stays hidden before the pictures stop. The overview and a rotation hide it for a moment.
 const HIDDEN_FOR: Duration = Duration::from_secs(2);
 
-/// The list beside or under the video.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab {
-    #[default]
-    UpNext,
-    Comments,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Tablet {
     /// The tablet interface is drawn. Off only in the tests written for the desktop one.
     pub on: bool,
-    pub tab: Tab,
+    /// The video whose comments are open. Another video starts with them closed.
+    pub comments: Option<String>,
     /// The controls lie over the video. While it plays they go by themselves at `controls_until`.
     pub controls: bool,
     /// The speed to go back to when the finger that plays at double speed lifts.

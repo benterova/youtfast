@@ -89,6 +89,10 @@ pub(super) fn details(
     channel_line(ui, state, watching, status, actions);
     ui.add_space(16.0);
     description(ui, state, watching, actions);
+    // On the tablet these open with the description, as on YouTube.
+    if state.tablet.on && !state.description_open && has_description(state) {
+        return;
+    }
     crate::extras::transcript(ui, state, status, actions);
     chapters(ui, state, status, actions);
 }
@@ -201,6 +205,11 @@ pub(super) fn channel_line(
     }
 }
 
+fn has_description(state: &State) -> bool {
+    let details = state.details.ready();
+    details.is_some_and(|details| !details.description.is_empty())
+}
+
 /// The description card, YouTube's grey box: `views · published` on its
 /// first line, then the text collapsed to three rows with "more".
 /// Expanded, the counts are exact and the date is added.
@@ -245,42 +254,68 @@ pub(super) fn description(ui: &mut Ui, state: &State, watching: &Video, actions:
     if head.is_empty() && spans.is_none_or(|spans| spans.is_empty()) {
         return;
     }
-    widgets::card(ui, &state.palette, |ui| {
-        if !head.is_empty() {
-            ui.label(
-                RichText::new(head)
-                    .font(theme::semibold(14.0))
-                    .color(state.palette.text),
-            );
-        }
-        if state.offline_details {
-            ui.label(
-                RichText::new(tr(locale, "Offline: showing saved details").as_ref())
-                    .font(theme::regular(12.5))
-                    .color(state.palette.secondary),
-            );
-            ui.add_space(4.0);
-        }
-        let Some(spans) = spans.filter(|spans| !spans.is_empty()) else {
-            return;
-        };
-        let collapsed =
-            !open && widgets::spans_truncated(ui, ui.id().with("description"), spans, 3);
-        let max_rows = if collapsed { Some(3) } else { None };
-        if let Some(action) = widgets::rich_text(ui, &state.palette, spans, max_rows, locale) {
-            actions.push(action);
-        }
-        if collapsed || open {
-            let label = if collapsed {
-                tr(locale, "...more")
-            } else {
-                tr(locale, "Show less")
-            };
-            if text_link(ui, &label, theme::semibold(14.0), state.palette.text).clicked() {
-                actions.push(Action::ToggleDescription);
+    // For a finger the whole closed card opens, and its first line says so: one line of text is enough then.
+    let tablet = state.tablet.on;
+    let rows = if tablet { 1 } else { 3 };
+    let card = ui.scope(|ui| {
+        widgets::card(ui, &state.palette, |ui| {
+            if tablet && !open {
+                // The card is the button, so the line needs no height of one.
+                ui.spacing_mut().interact_size.y = 0.0;
+                ui.horizontal(|ui| {
+                    let bold = |text: &str| {
+                        RichText::new(text)
+                            .font(theme::semibold(14.0))
+                            .color(state.palette.text)
+                    };
+                    ui.label(bold(&head));
+                    ui.label(bold(&tr(locale, "...more")));
+                });
+            } else if !head.is_empty() {
+                ui.label(
+                    RichText::new(head)
+                        .font(theme::semibold(14.0))
+                        .color(state.palette.text),
+                );
             }
-        }
+            if state.offline_details {
+                ui.label(
+                    RichText::new(tr(locale, "Offline: showing saved details").as_ref())
+                        .font(theme::regular(12.5))
+                        .color(state.palette.secondary),
+                );
+                ui.add_space(4.0);
+            }
+            let Some(spans) = spans.filter(|spans| !spans.is_empty()) else {
+                return;
+            };
+            let collapsed =
+                !open && widgets::spans_truncated(ui, ui.id().with("description"), spans, rows);
+            let max_rows = if collapsed { Some(rows) } else { None };
+            if let Some(action) = widgets::rich_text(ui, &state.palette, spans, max_rows, locale) {
+                actions.push(action);
+            }
+            if open || (collapsed && !tablet) {
+                let label = if collapsed {
+                    tr(locale, "...more")
+                } else {
+                    tr(locale, "Show less")
+                };
+                if text_link(ui, &label, theme::semibold(14.0), state.palette.text).clicked() {
+                    actions.push(Action::ToggleDescription);
+                }
+            }
+        })
     });
+    if tablet && !open {
+        let id = ui.id().with("open-description");
+        if ui
+            .interact(card.response.rect, id, Sense::click())
+            .clicked()
+        {
+            actions.push(Action::ToggleDescription);
+        }
+    }
 }
 
 /// The chapters section: `00:00  Intro` rows, the current one selected.

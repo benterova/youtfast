@@ -670,3 +670,20 @@ fn repeated_video_load_reload_stop_reclaims_rss_after_idle() {
         "idle RssAnon climbed across video load/reload/stop cycles: baseline={baseline_rss_kib} KiB active={active_rss:?} idle={idle_rss:?}"
     );
 }
+
+#[test]
+fn a_quick_load_is_tried_once_more_by_every_route() {
+    let _turn = instance_turn();
+    let mut player = Mpv::new(&egui::Context::default(), 1080, 0.0, Vec::new()).unwrap();
+    assert!(!player.retry_thoroughly().unwrap(), "nothing was loaded");
+    player.load("memory://synthetic", Some(3.0)).unwrap();
+    let first = player.load_id();
+    assert!(player.retry_thoroughly().unwrap());
+    assert_ne!(player.load_id(), first);
+    assert!(!player.retry_thoroughly().unwrap(), "only once");
+    player.set_cookies_from_browser(Some("synthetic-browser".into()));
+    player
+        .load_with_browser_session("memory://synthetic", None, true)
+        .unwrap();
+    assert!(!player.retry_thoroughly().unwrap(), "signed in has all routes");
+}

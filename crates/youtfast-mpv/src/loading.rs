@@ -42,6 +42,7 @@ impl Mpv {
     pub fn load_direct(&mut self, spec: &DirectLoad<'_>) -> Result<(), Error> {
         self.current = None;
         self.signed_in = false;
+        self.quick = false;
         self.clear_ytdl_result();
         let options = direct_load_options(spec);
         self.load_with(spec.primary_url, &options)?;
@@ -57,6 +58,18 @@ impl Mpv {
         start: Option<f64>,
         signed_in: bool,
     ) -> Result<(), Error> {
+        let signed_in = signed_in && self.has_browser_session();
+        self.load_by(url, start, signed_in, !signed_in)
+    }
+
+    fn load_by(
+        &mut self,
+        url: &str,
+        start: Option<f64>,
+        signed_in: bool,
+        quick: bool,
+    ) -> Result<(), Error> {
+        self.quick = quick;
         self.current = Some((url.to_owned(), start));
         self.signed_in = signed_in && self.has_browser_session();
         match (
@@ -73,8 +86,14 @@ impl Mpv {
                     session_option(browser)
                 ),
             )?,
-            (Some(start), None) => self.load_with(url, &format!("start={start:.3}"))?,
-            (None, None) => self.replace(&["loadfile", url, "replace"])?,
+            (start, None) => {
+                let mut options = format!("start={:.3}", start.unwrap_or(0.0));
+                if quick {
+                    options.push(',');
+                    options.push_str(&quick_option());
+                }
+                self.load_with(url, &options)?;
+            }
         }
         // Clear after `replace` drains earlier observations, so the previous
         // video's queued aspect cannot be applied to this load.
@@ -96,6 +115,16 @@ impl Mpv {
         Ok(true)
     }
 
+    /// Loads the last video again by every route yt-dlp knows, once, after
+    /// the quick one failed. False when that is not what failed.
+    pub fn retry_thoroughly(&mut self) -> Result<bool, Error> {
+        let (true, Some((url, start))) = (self.quick, self.current.clone()) else {
+            return Ok(false);
+        };
+        self.load_by(&url, start, false, false)?;
+        Ok(true)
+    }
+
     /// Opens `url` again at `position`, keeping it paused or playing: how a
     /// new quality takes effect. mpv asks yt-dlp for the streams again,
     /// through the session when the video needed it.
@@ -110,6 +139,9 @@ impl Mpv {
         {
             options.push(',');
             options.push_str(&session_option(browser));
+        } else if self.quick {
+            options.push(',');
+            options.push_str(&quick_option());
         }
         self.load_with(url, &options)
     }
@@ -188,6 +220,17 @@ pub(super) fn raw_options(resolution: u32, captions: &[String]) -> String {
 /// split it.
 fn session_option(browser: &str) -> String {
     let value = format!("cookies-from-browser={browser}");
+    format!("ytdl-raw-options-append=%{}%{value}", value.len())
+}
+
+/// The client whose streams need no JavaScript puzzle solved. On a tablet
+/// that saves about four seconds a video; what it does not have, yt-dlp's
+/// own choice of clients gets on the second try.
+const QUICK_CLIENT: &str = "visionos";
+
+/// The per-file option that keeps yt-dlp to [`QUICK_CLIENT`].
+fn quick_option() -> String {
+    let value = format!("extractor-args=youtube:player_client={QUICK_CLIENT}");
     format!("ytdl-raw-options-append=%{}%{value}", value.len())
 }
 
