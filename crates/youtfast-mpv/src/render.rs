@@ -260,6 +260,12 @@ impl VideoSurface {
 
     /// Queues the video into `rect` of the current egui frame.
     pub fn paint(&self, ui: &egui::Ui, rect: egui::Rect) {
+        self.paint_held(ui, rect, None);
+    }
+
+    /// Like [`Self::paint`], for a video on the move: mpv goes on drawing pictures of the size `held`, in points, and
+    /// they are scaled into `rect`. Without that every step would need another framebuffer and other scalers in mpv.
+    pub fn paint_held(&self, ui: &egui::Ui, rect: egui::Rect, held: Option<egui::Vec2>) {
         let inner = Arc::clone(&self.inner);
         let pass = (ui.ctx().viewport_id(), ui.ctx().cumulative_pass_nr());
         let clip = ui.clip_rect().intersect(ui.ctx().content_rect());
@@ -273,7 +279,7 @@ impl VideoSurface {
         }
         let callback = egui_glow::CallbackFn::new(move |info, painter| {
             let mut inner = inner.lock().unwrap_or_else(PoisonError::into_inner);
-            inner.draw(&info, painter.gl(), pass, !visible);
+            inner.draw(&info, painter.gl(), pass, !visible, held);
         });
         ui.painter().add(egui::PaintCallback {
             // A fully offscreen viewport can be culled by egui_glow. Queue
@@ -491,6 +497,7 @@ impl Inner {
         gl: &glow::Context,
         pass: (egui::ViewportId, u64),
         clipped: bool,
+        held: Option<egui::Vec2>,
     ) {
         if clipped && self.visible_pass == Some(pass) {
             return;
@@ -541,6 +548,7 @@ impl Inner {
         if width <= 0 || height <= 0 || clip.width_px <= 0 || clip.height_px <= 0 {
             return;
         }
+        let (drawn_width, drawn_height) = drawn_size(held, info.pixels_per_point, (width, height));
         // SAFETY: GL calls on the context egui_glow made current for this
         // callback. egui_glow restores its own state after the callback;
         // the framebuffer bindings are restored here because the blit's
@@ -574,7 +582,11 @@ impl Inner {
             // repaints between frames, the offscreen target's blit is cheaper.
             // Never overwrite adjacent egui content.
             let busy = self.redraws.busy(frame_due, Instant::now());
-            if self.frame.visible() && !busy && direct_destination(info, previous_draw) {
+            if self.frame.visible()
+                && !busy
+                && held.is_none()
+                && direct_destination(info, previous_draw)
+            {
                 let destination = ffi::mpv_opengl_fbo {
                     fbo: 0,
                     w: width,
@@ -593,12 +605,12 @@ impl Inner {
             let resized = self
                 .target
                 .as_ref()
-                .is_none_or(|target| target.width != width || target.height != height);
+                .is_none_or(|target| target.width != drawn_width || target.height != drawn_height);
             if resized {
                 if let Some(old) = self.target.take() {
                     old.delete(gl);
                 }
-                match Target::new(gl, width, height) {
+                match Target::new(gl, drawn_width, drawn_height) {
                     Ok(target) => self.target = Some(target),
                     Err(error) => {
                         log::error!("could not make the video framebuffer: {error}");
@@ -661,18 +673,30 @@ impl Inner {
             gl.blit_framebuffer(
                 0,
                 0,
-                width,
-                height,
+                drawn_width,
+                drawn_height,
                 viewport.left_px,
                 viewport.from_bottom_px,
                 viewport.left_px + width,
                 viewport.from_bottom_px + height,
                 glow::COLOR_BUFFER_BIT,
-                glow::NEAREST,
+                if (drawn_width, drawn_height) == (width, height) {
+                    glow::NEAREST
+                } else {
+                    glow::LINEAR
+                },
             );
             restore(gl, previous_draw, previous_read);
         }
     }
+}
+
+/// The size of the pictures mpv draws, in pixels: that of the place on the screen, or `held` points.
+fn drawn_size(held: Option<egui::Vec2>, scale: f32, place: (i32, i32)) -> (i32, i32) {
+    held.map_or(place, |size| {
+        let size = (size * scale).round();
+        (size.x.max(1.0) as i32, size.y.max(1.0) as i32)
+    })
 }
 
 /// Whether the video covers the whole default framebuffer, unclipped, so mpv

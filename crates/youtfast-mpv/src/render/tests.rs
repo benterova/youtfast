@@ -269,3 +269,13 @@ fn release_if_idle_waits_for_confirmed_idle_before_flushing_renderer() {
     surface.allow_frames();
     assert_eq!(callback_count(&surface), 0);
 }
+
+#[test]
+fn a_video_on_the_move_keeps_the_size_of_its_pictures() {
+    let held = Some(egui::vec2(900.0, 506.0));
+    for place in [(1350, 759), (1000, 562), (480, 270)] {
+        assert_eq!(drawn_size(held, 1.5, place), (1350, 759));
+    }
+    assert_eq!(drawn_size(None, 1.5, (480, 270)), (480, 270));
+    assert_eq!(drawn_size(Some(egui::Vec2::ZERO), 1.5, (480, 270)), (1, 1));
+}
