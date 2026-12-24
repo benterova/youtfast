@@ -11,11 +11,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::emath::TSTransform;
-use egui::epaint::{
-    ClippedShape, TextureManager, mutex::RwLock, shape_transform::adjust_colors,
-};
+use egui::epaint::{ClippedShape, TextureManager, mutex::RwLock, shape_transform::adjust_colors};
 use egui::layers::ShapeIdx;
-use egui::{Color32, Context, Id, LayerId, Order, Painter, Pos2, Rect, Shape, TextureId, Ui, Vec2, vec2,};
+use egui::{
+    Color32, Context, Id, LayerId, Order, Painter, Pos2, Rect, Shape, TextureId, Ui, Vec2, vec2,
+};
 
 /// Small things: a press, a menu, the controls over a video.
 pub(crate) const IN: f32 = 0.16;
@@ -34,11 +34,6 @@ const POPUP: f32 = 10.0;
 
 fn now(ctx: &Context) -> f64 {
     ctx.input(|input| input.time)
-}
-
-/// Ask for the next frame, because something moves.
-pub(crate) fn again(ctx: &Context) {
-    ctx.request_repaint();
 }
 
 pub(crate) fn ease_out(at: f32) -> f32 {
@@ -452,7 +447,7 @@ impl Reveal {
         };
         let moving = kept.fade.moving(self.shown);
         if moving {
-            again(&ctx);
+            ctx.request_repaint();
         } else {
             kept.clock.stop();
         }
@@ -488,7 +483,7 @@ where
     let passed = clock.tick(now(ctx));
     fade.step(true, passed, time, time);
     if fade.moving(true) {
-        again(ctx);
+        ctx.request_repaint();
     } else {
         clock.stop();
     }
@@ -522,12 +517,7 @@ pub(crate) fn unfolding<T: Clone + Send + Sync + 'static>(ctx: &Context, id: Id)
 
 /// Open or close what `contents` lays out below here, by the height the page gives it. Only a change of `state` moves;
 /// whatever grows by itself has its room at once.
-pub(crate) fn unfold<T, R>(
-    ui: &mut Ui,
-    id: Id,
-    state: T,
-    contents: impl FnOnce(&mut Ui) -> R,
-) -> R
+pub(crate) fn unfold<T, R>(ui: &mut Ui, id: Id, state: T, contents: impl FnOnce(&mut Ui) -> R) -> R
 where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
@@ -557,7 +547,7 @@ where
     if glide.is_some() {
         let inside = Rect::from_min_size(start, vec2(width, shown)).expand2(vec2(40.0, 0.0));
         mark.change(&ctx, &Change::default().inside(inside));
-        again(&ctx);
+        ctx.request_repaint();
     }
     ui.allocate_rect(
         Rect::from_min_size(start, vec2(width, shown)),
@@ -606,7 +596,7 @@ pub(crate) fn arrival(ctx: &Context, picture: Id, ready: bool) -> f32 {
         part
     });
     if ready && part < 1.0 {
-        again(ctx);
+        ctx.request_repaint();
     }
     part
 }
@@ -621,7 +611,8 @@ fn rises(ctx: &Context, layer: LayerId, by: f32) {
         };
         for index in 0..list.next_idx().0 {
             list.mutate_shape(ShapeIdx(index), |clipped| {
-                let shade = matches!(&clipped.shape, Shape::Rect(rect) if rect.rect.contains_rect(window));
+                let shade =
+                    matches!(&clipped.shape, Shape::Rect(rect) if rect.rect.contains_rect(window));
                 if !shade {
                     change.apply(clipped);
                 }
@@ -683,7 +674,7 @@ pub(crate) fn popups(ctx: &Context) {
             popup.fade.step(true, popup.clock.tick(now), IN, OUT);
             let rise = POPUP * (1.0 - ease_out(popup.fade.0));
             rises(ctx, layer, rise);
-            again(ctx);
+            ctx.request_repaint();
         } else {
             popup.clock.stop();
         }
@@ -696,7 +687,7 @@ pub(crate) fn popups(ctx: &Context) {
         popup.fade.step(false, popup.clock.tick(now), IN, OUT);
         let part = popup.fade.0;
         paint(&painter, &popup.shapes, &Change::fade(part));
-        again(ctx);
+        ctx.request_repaint();
         part > 0.0
     });
     ctx.data_mut(|data| data.insert_temp(id, kept));
@@ -753,12 +744,7 @@ fn put_down(ui: &Ui, row: Option<(Id, Pos2)>) {
 
 /// A list whose rows glide to their new places when others come, go or change places. `contents` names them. What
 /// scrolls does not move in here, as places count from `start`.
-pub(crate) fn list<R>(
-    ui: &mut Ui,
-    id: Id,
-    start: Pos2,
-    contents: impl FnOnce(&mut Ui) -> R,
-) -> R {
+pub(crate) fn list<R>(ui: &mut Ui, id: Id, start: Pos2, contents: impl FnOnce(&mut Ui) -> R) -> R {
     if !crate::tablet::on(ui.ctx()) {
         return contents(ui);
     }
@@ -802,7 +788,7 @@ pub(crate) fn list<R>(
         }
     }
     if moving {
-        again(&ctx);
+        ctx.request_repaint();
     } else {
         places.clock.stop();
     }
@@ -894,14 +880,16 @@ pub(crate) fn placeholders_leave(ui: &Ui, another: bool) {
     if waiting.pass == ctx.cumulative_pass_nr() {
         return;
     }
-    waiting.fade.step(false, waiting.clock.tick(now(ctx)), IN, IN);
-    if another || waiting.fade.0 == 0.0 {
+    waiting
+        .fade
+        .step(false, waiting.clock.tick(now(ctx)), IN, IN);
+    if !another && waiting.fade.0 > 0.0 {
+        paint(ui.painter(), &waiting.shapes, &Change::fade(waiting.fade.0));
+        ctx.request_repaint();
+        ctx.data_mut(|data| data.insert_temp(waiting_id(), waiting));
+    } else {
         ctx.data_mut(|data| data.remove::<Waiting>(waiting_id()));
-        return;
     }
-    paint(ui.painter(), &waiting.shapes, &Change::fade(waiting.fade.0));
-    again(ctx);
-    ctx.data_mut(|data| data.insert_temp(waiting_id(), waiting));
 }
 
 /// Fade in what `contents` paints once it is `ready`, if it was waited for.

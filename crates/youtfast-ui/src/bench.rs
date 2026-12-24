@@ -431,4 +431,15 @@ fn frame_cost() {
         crate::library::open_recommendation_panel,
     );
     measure("palette_open", palette_open());
+    let tablet = [
+        ("tablet_history", history("")),
+        ("tablet_home", home()),
+        ("tablet_watch", watch()),
+        ("tablet_watch_rich", watch_rich()),
+        ("tablet_results", results()),
+        ("tablet_playlists", playlists()),
+    ];
+    for (name, state) in tablet {
+        measure_with_setup(name, state, crate::tablet::switch_on);
+    }
 }

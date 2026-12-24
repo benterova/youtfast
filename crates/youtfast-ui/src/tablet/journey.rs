@@ -6,7 +6,7 @@
 
 use egui::{Context, Id, Rect, Vec2, vec2};
 
-use crate::motion::{Clock, Glide, Shapes, again, between, lerp_rect};
+use crate::motion::{Clock, Glide, Shapes, between, lerp_rect};
 
 /// The distance nobody sees, as a part of the way.
 const NEAR: f32 = 0.0015;
@@ -154,7 +154,7 @@ pub(crate) fn start(ctx: &Context, scene: &Scene<'_>) -> Journey {
         journey.clone()
     });
     if journey.moving() {
-        again(ctx);
+        ctx.request_repaint();
     }
     journey
 }
@@ -163,7 +163,7 @@ pub(crate) fn start(ctx: &Context, scene: &Scene<'_>) -> Journey {
 pub(crate) fn again_from_here(ctx: &Context) {
     let journey = get(ctx);
     if journey.moving() || journey.pulled() && !journey.apart {
-        again(ctx);
+        ctx.request_repaint();
     }
 }
 
@@ -451,10 +451,7 @@ impl Journey {
             let rect = lerp_rect(self.layout.0, self.window.0, self.full.at);
             return (rect, fit(self.window.0, aspect).size());
         }
-        (
-            self.video(self.layout.0),
-            fit(self.layout.0, aspect).size(),
-        )
+        (self.video(self.layout.0), fit(self.layout.0, aspect).size())
     }
 
     pub(crate) fn look(&self) -> Look {

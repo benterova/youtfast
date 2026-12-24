@@ -203,41 +203,43 @@ pub(super) fn comment_row_cached(
             ui.spacing_mut().item_spacing.y = 4.0;
             comment_header(ui, state, comment, author, channel.as_ref(), actions);
             let mut body = |ui: &mut Ui| {
-            let open = state.comments_open.contains(&comment.id);
-            let collapsed = !open
-                && widgets::spans_truncated(
-                    ui,
-                    ui.id().with(("comment", &comment.id)),
-                    &comment.text,
-                    COMMENT_ROWS,
-                );
-            let max_rows = collapsed.then_some(COMMENT_ROWS);
-            if let Some(action) = widgets::rich_text(ui, palette, &comment.text, max_rows, locale) {
-                actions.push(action);
-            }
-            if (collapsed || open)
-                && text_link(
-                    ui,
-                    &if collapsed {
-                        tr(locale, "Read more")
-                    } else {
-                        tr(locale, "Show less")
-                    },
-                    theme::semibold(13.0),
-                    palette.text,
-                )
-                .clicked()
-            {
-                actions.push(Action::ToggleCommentText(comment.id.clone()));
-            }
-            if let Some(url) = &comment.image {
-                comment_image(ui, url, locale);
-            }
-            comment_footer(ui, state, comment, actions);
-            if let Some(replies) = state.replies.get(&comment.id) {
-                ui.add_space(4.0);
-                reply_column(ui, state, replies, actions);
-            }
+                let open = state.comments_open.contains(&comment.id);
+                let collapsed = !open
+                    && widgets::spans_truncated(
+                        ui,
+                        ui.id().with(("comment", &comment.id)),
+                        &comment.text,
+                        COMMENT_ROWS,
+                    );
+                let max_rows = collapsed.then_some(COMMENT_ROWS);
+                if let Some(action) =
+                    widgets::rich_text(ui, palette, &comment.text, max_rows, locale)
+                {
+                    actions.push(action);
+                }
+                if (collapsed || open)
+                    && text_link(
+                        ui,
+                        &if collapsed {
+                            tr(locale, "Read more")
+                        } else {
+                            tr(locale, "Show less")
+                        },
+                        theme::semibold(13.0),
+                        palette.text,
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::ToggleCommentText(comment.id.clone()));
+                }
+                if let Some(url) = &comment.image {
+                    comment_image(ui, url, locale);
+                }
+                comment_footer(ui, state, comment, actions);
+                if let Some(replies) = state.replies.get(&comment.id) {
+                    ui.add_space(4.0);
+                    reply_column(ui, state, replies, actions);
+                }
             };
             if state.tablet.on {
                 let replies = state.replies.get(&comment.id);

@@ -15,8 +15,8 @@ use youtfast_mpv::{Status, VideoSurface};
 use super::controls::{chapter_at, seek_bar};
 use super::surface::{on_video_style, picture};
 use super::{menu, overlays};
-use crate::tablet::TARGET;
 use crate::motion::{self, Change, Mark, Reveal};
+use crate::tablet::TARGET;
 use crate::tablet::gesture::{Gesture, Out, reach};
 use crate::tablet::journey::{self, Landing};
 use crate::widgets;
@@ -190,7 +190,13 @@ fn follow(
             Out::PullEnd { quick } => {
                 let seen = ui.input(|input| input.pointer.velocity().y);
                 // The faster of the two: a slow frame hides speed, it never adds any.
-                let speed = quick.map(|quick| if quick.abs() > seen.abs() { quick } else { seen });
+                let speed = quick.map(|quick| {
+                    if quick.abs() > seen.abs() {
+                        quick
+                    } else {
+                        seen
+                    }
+                });
                 let landing = journey::update(ui.ctx(), |journey| journey.release(speed));
                 journey::again_from_here(ui.ctx());
                 match landing {

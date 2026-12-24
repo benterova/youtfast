@@ -234,11 +234,8 @@ fn behind(
         page = Some((shapes, now));
         journey::update(&ctx, |journey| journey.page.clone_from(&page));
     }
-    ui.painter().rect_filled(
-        ctx.content_rect(),
-        CornerRadius::ZERO,
-        state.palette.window,
-    );
+    ui.painter()
+        .rect_filled(ctx.content_rect(), CornerRadius::ZERO, state.palette.window);
     if let Some((shapes, _)) = &page {
         motion::paint(ui.painter(), shapes, &Change::default());
     }
@@ -360,7 +357,10 @@ fn turned(
     let another = page != moved.page;
     let (press, pressed) = ctx.input(|input| {
         let pointer = &input.pointer;
-        (pointer.any_pressed(), pointer.any_down() || pointer.any_released())
+        (
+            pointer.any_pressed(),
+            pointer.any_down() || pointer.any_released(),
+        )
     });
     moved.turn(page, state.view, pressed);
     let mark = Mark::new(ui);
@@ -376,15 +376,21 @@ fn turned(
         moved.fade.step(true, passed, motion::PAGE, motion::PAGE);
         let part = motion::ease_out(moved.fade.0);
         // With nothing to fade out, the new one is not dark at first either.
-        let alpha = if moved.old.is_some() { part } else { 0.4 + 0.6 * part };
-        let change = Change::fade(alpha).moved(moved.from * (1.0 - part)).inside(room);
+        let alpha = if moved.old.is_some() {
+            part
+        } else {
+            0.4 + 0.6 * part
+        };
+        let change = Change::fade(alpha)
+            .moved(moved.from * (1.0 - part))
+            .inside(room);
         mark.change(&ctx, &change);
         // The old one is gone before the new one can be read, so that they never lie over each other.
         if let Some(old) = &moved.old {
             let change = Change::fade((1.0 - moved.fade.0 * 3.0).max(0.0)).inside(room);
             motion::paint(ui.painter(), old, &change);
         }
-        motion::again(&ctx);
+        ctx.request_repaint();
     } else {
         moved.old = None;
         moved.clock.stop();
@@ -781,9 +787,8 @@ fn mini_open(state: &State, status: Option<&Status>) -> bool {
     state.watching.is_some()
         && !state.mini_closed
         && !state.pip_open
-        && status.is_some_and(|status| {
-            !status.idle || state.player_error.is_some() || status.buffering
-        })
+        && status
+            .is_some_and(|status| !status.idle || state.player_error.is_some() || status.buffering)
 }
 
 /// The part of the window it may be in, and its size.
@@ -836,7 +841,10 @@ fn mini_leaves(
     floating.off += leaving.speed * passed;
     floating.leaving = Some(leaving);
     let place = place.translate(leaving.speed * passed);
-    if !place.intersects(screen) {
+    if place.intersects(screen) {
+        ctx.data_mut(|data| data.insert_temp(mini_key(), floating));
+        ctx.request_repaint();
+    } else {
         return;
     }
     egui::Area::new(mini_key())
@@ -850,8 +858,6 @@ fn mini_leaves(
             let radius = CornerRadius::same(MINI_RADIUS as u8);
             player::picture_held(ui, place, radius, state, Some(status), surface, None);
         });
-    ctx.data_mut(|data| data.insert_temp(mini_key(), floating));
-    motion::again(&ctx);
 }
 
 /// The open video while another page shows: a small player over a corner of the page, with pause and close. A tap goes
@@ -986,12 +992,16 @@ fn mini(
                 floating.off = at - on - floating.home(room, size);
                 if !back.is_pointer_button_down_on() {
                     let quick = motion::quick(at - start, now - since);
-                    let speed = if quick.length() > seen.length() { quick } else { seen };
+                    let speed = if quick.length() > seen.length() {
+                        quick
+                    } else {
+                        seen
+                    };
                     let middle = at - on + size / 2.0;
                     away = !floating.land(middle + carried(speed), screen, room, size);
                     floating.thrown = away.then_some(speed);
                 }
-                motion::again(ui.ctx());
+                ui.ctx().request_repaint();
             } else if floating.off != Vec2::ZERO {
                 // The way to the corner: fast at first, then slower.
                 let passed = ui.ctx().input(|input| input.stable_dt).min(0.05);

@@ -205,7 +205,9 @@ fn pictures_fade_in_only_when_they_were_waited_for() {
     let ctx = context();
     let at = |time: f64, name: &str, ready: bool| {
         let mut part = 0.0;
-        frame(&ctx, time, |ui| part = arrival(ui.ctx(), Id::new(name), ready));
+        frame(&ctx, time, |ui| {
+            part = arrival(ui.ctx(), Id::new(name), ready)
+        });
         part
     };
     assert_eq!(at(1.0, "cached", true), 1.0);
@@ -214,7 +216,7 @@ fn pictures_fade_in_only_when_they_were_waited_for() {
     let half = at(3.06, "slow", true);
     assert!((half - 0.5).abs() < 0.01);
     assert_eq!(at(3.13, "slow", true), 1.0);
-    assert_eq!(at(3.14, "slow", true), 1.0);
+    assert_eq!(at(3.15, "slow", true), 1.0);
 }
 
 #[test]
@@ -238,7 +240,10 @@ fn a_part_opens_over_time_and_what_grows_by_itself_does_not() {
     let (later, _) = height(1.25, true, 240.0);
     assert!(later > start && later < 240.0);
     let (back, _) = height(1.26, false, 40.0);
-    assert!(back > 40.0 && back <= later + 40.0, "turned back from there");
+    assert!(
+        back > 40.0 && back <= later + 40.0,
+        "turned back from there"
+    );
     for step in 0..20 {
         height(1.3 + f64::from(step) * 0.05, false, 40.0);
     }
@@ -275,7 +280,10 @@ fn rows(ctx: &Context, time: f64, names: &[&str]) -> (Vec<(String, f32)>, bool) 
 fn a_removed_row_leaves_a_gap_that_closes() {
     let ctx = context();
     let top = |rows: &[(String, f32)], name: &str| {
-        rows.iter().find(|row| row.0 == name).expect("it is there").1
+        rows.iter()
+            .find(|row| row.0 == name)
+            .expect("it is there")
+            .1
     };
     let (seen, wanted) = rows(&ctx, 1.0, &["a", "bb", "ccc"]);
     assert_eq!((top(&seen, "bb"), wanted), (100.0, false));
@@ -341,9 +349,11 @@ fn a_menu_rises_leaves_and_then_nothing_is_drawn() {
                         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                         ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
                         // The shade behind a dialog covers all of the window all the time.
-                        ui.painter()
-                            .with_clip_rect(WINDOW)
-                            .rect_filled(WINDOW, 0.0, Color32::BLACK);
+                        ui.painter().with_clip_rect(WINDOW).rect_filled(
+                            WINDOW,
+                            0.0,
+                            Color32::BLACK,
+                        );
                     });
             }
             popups(ui.ctx());

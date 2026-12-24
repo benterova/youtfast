@@ -145,7 +145,7 @@ fn under_video(
         if state.tablet.comments.is_some() {
             let shapes = mark.copy(&ctx);
             ctx.data_mut(|data| data.insert_temp(covered, shapes));
-            motion::again(&ctx);
+            ctx.request_repaint();
         }
     } else if sheet.there(&ctx) {
         ctx.data_mut(|data| data.remove::<Shapes>(covered));

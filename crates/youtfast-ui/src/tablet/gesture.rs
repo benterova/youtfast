@@ -38,25 +38,18 @@ pub enum Out {
     /// Show or hide the controls.
     Tap,
     /// Skip once more; `taps` counts those in a row, this one included.
-    Skip {
-        forward: bool,
-        taps: u32,
-    },
+    Skip { forward: bool, taps: u32 },
     /// Play fast, or as before.
     Fast(bool),
     /// The finger moves the video up or down and is this far from where that began.
     Pull(f32),
     /// It lifted: go on as it moved, or back if it was taken away (`None`). A quick pull has its mean speed here, in
     /// points a second, any other 0: egui needs three frames to tell a speed, and slow frames leave it fewer.
-    PullEnd {
-        quick: Option<f32>,
-    },
+    PullEnd { quick: Option<f32> },
     /// The finger seeks and is this part of the width from where it came down.
     Scrub(f32),
     /// It lifted: go there, or stay if it was taken away.
-    ScrubEnd {
-        go: bool,
-    },
+    ScrubEnd { go: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -255,9 +248,7 @@ impl Gesture {
     /// When [`Self::tick`] has something to say next.
     pub fn next(&self) -> Option<f64> {
         match &self.press {
-            Some(press) if press.doing == Doing::Waiting => {
-                Some(press.at + press.hold)
-            }
+            Some(press) if press.doing == Doing::Waiting => Some(press.at + press.hold),
             Some(_) => None,
             None => self.taps.map(|taps| taps.until),
         }
@@ -470,9 +461,16 @@ mod tests {
             let to = |y: f32| MIDDLE + vec2(5.0, y * way);
             assert_eq!(gesture.moved(VIDEO, to(20.0)), None, "a wobble");
             assert_eq!(gesture.moved(VIDEO, to(30.0)), Some(Out::Pull(6.0 * way)));
-            assert_eq!(gesture.moved(VIDEO, to(170.0)), Some(Out::Pull(146.0 * way)));
+            assert_eq!(
+                gesture.moved(VIDEO, to(170.0)),
+                Some(Out::Pull(146.0 * way))
+            );
             assert_eq!(gesture.tick(3.0), None, "a movement is no hold");
-            assert_eq!(gesture.moved(VIDEO, to(0.0)), Some(Out::Pull(-24.0 * way)), "and back");
+            assert_eq!(
+                gesture.moved(VIDEO, to(0.0)),
+                Some(Out::Pull(-24.0 * way)),
+                "and back"
+            );
             assert_eq!(gesture.up(3.1), Some(Out::PullEnd { quick: Some(0.0) }));
             assert_eq!(gesture.tick(9.0), None, "no tap comes after it");
         }

@@ -8,6 +8,13 @@ are the distribution record.
 
 ## [Unreleased]
 
+### Added
+
+- On a tablet the video follows the finger between its page, the corner and full
+  screen, and goes on at the speed of the finger. Pages, menus, sheets, player
+  controls and thumbnails enter and leave smoothly, and lists close the gap of a
+  removed video.
+
 ### Fixed
 
 - Videos published by several channels together show their channel again.

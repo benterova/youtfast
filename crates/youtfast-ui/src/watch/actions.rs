@@ -72,7 +72,10 @@ pub(super) fn rating_buttons(ui: &mut Ui, state: &State, actions: &mut Vec<Actio
         let id = egui::Id::new((name, video, rating.is_some()));
         crate::motion::pop(ui.ctx(), id, on)
     };
-    let swell = (swell("tablet-like", liked), swell("tablet-dislike", disliked));
+    let swell = (
+        swell("tablet-like", liked),
+        swell("tablet-dislike", disliked),
+    );
     let (like, dislike) = rating_pill(
         ui,
         palette,

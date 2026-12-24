@@ -3,7 +3,10 @@ use egui::pos2;
 
 const WINDOW: Rect = Rect {
     min: egui::Pos2::ZERO,
-    max: egui::Pos2 { x: 1280.0, y: 800.0 },
+    max: egui::Pos2 {
+        x: 1280.0,
+        y: 800.0,
+    },
 };
 const VIDEO: Rect = Rect {
     min: egui::Pos2::ZERO,
@@ -109,7 +112,10 @@ fn the_video_lies_under_the_finger_that_pulls_it() {
         assert!(!test.journey.moving(), "only the finger moves it");
     }
     test.journey.follow(5000.0);
-    assert!(near(test.frame(Some("a"), false), mini(), 0.5), "no further than its corner");
+    assert!(
+        near(test.frame(Some("a"), false), mini(), 0.5),
+        "no further than its corner"
+    );
 }
 
 #[test]
@@ -201,7 +207,10 @@ fn theatre_mode_grows_from_the_place_of_the_video() {
         test.journey.arrive(&large, test.now);
         test.journey.step(test.now);
         let width = test.journey.shown(16.0 / 9.0).0.width();
-        assert!(width >= last && (step > 0 || width < 1000.0), "{step}: {width}");
+        assert!(
+            width >= last && (step > 0 || width < 1000.0),
+            "{step}: {width}"
+        );
         last = width;
     }
     assert!(!test.journey.moving() && last == 1280.0);
@@ -228,7 +237,10 @@ fn at_its_ends_the_page_looks_as_without_any_motion() {
     assert_eq!((look.ground, look.about, look.down), (1.0, 1.0, 0.0));
     assert_eq!((look.over, look.dark, look.mini), (1.0, 0.0, 0.0));
     let test = Test::at(None, false);
-    assert_eq!((test.journey.look().mini, test.journey.look().about), (1.0, 0.0));
+    assert_eq!(
+        (test.journey.look().mini, test.journey.look().about),
+        (1.0, 0.0)
+    );
 }
 
 #[test]
