@@ -82,6 +82,8 @@ fn main() -> eframe::Result {
     };
 
     let options = eframe::NativeOptions {
+        // The window comes back where it was, but not full screen: that belongs to a video, and none is shown yet.
+        window_builder: Some(Box::new(|window| window.with_fullscreen(false))),
         viewport: egui::ViewportBuilder::default()
             .with_title("YouTFast")
             .with_app_id("youtfast")

@@ -15,6 +15,33 @@ static HIDDEN_FOR: LazyLock<Duration> = LazyLock::new(|| {
 /// How long the sound does not wait for the pictures after they start again.
 const CATCH_UP_FOR: Duration = Duration::from_secs(15);
 
+/// How long the window may still be full screen after the video no longer is. The desktop answers a request later, and
+/// moves the window meanwhile.
+const LEAVES_FULLSCREEN: Duration = Duration::from_millis(700);
+
+/// A window that stayed full screen without a video that is. It covers the bar at the top then, and the on-screen
+/// keyboard opens behind it.
+#[derive(Debug, Default)]
+pub(super) struct Stuck {
+    since: Option<Instant>,
+}
+
+impl Stuck {
+    /// Whether to ask once more, or when to look again.
+    fn look(&mut self, window: bool, video: bool, now: Instant) -> Result<bool, Duration> {
+        if !window || video {
+            self.since = None;
+            return Ok(false);
+        }
+        let waited = now.duration_since(*self.since.get_or_insert(now));
+        if waited < LEAVES_FULLSCREEN {
+            return Err(LEAVES_FULLSCREEN - waited);
+        }
+        self.since = Some(now);
+        Ok(true)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Tablet {
     /// The tablet interface is drawn. Off only in the tests written for the desktop one.
@@ -86,6 +113,16 @@ impl App {
             self.hidden_since = None;
             false
         };
+        let window = ctx.input(|input| input.viewport().fullscreen == Some(true));
+        match self.stuck.look(window, self.state.fullscreen, now) {
+            Ok(false) => {}
+            Ok(true) => {
+                eprintln!("youtfast: the window stayed full screen, asked again to leave it");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                ctx.request_repaint_after(LEAVES_FULLSCREEN);
+            }
+            Err(wait) => ctx.request_repaint_after(wait),
+        }
         self.print_stats(now);
         self.notice_tick(ctx, now);
         let locked = self.session.locked();
@@ -214,6 +251,22 @@ fn playing(state: &State, player: Option<&Mpv>) -> (bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_that_stays_full_screen_is_asked_again_until_it_leaves() {
+        let mut stuck = Stuck::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(stuck.look(true, true, at(0)), Ok(false), "wanted");
+        assert_eq!(stuck.look(true, false, at(10)), Err(LEAVES_FULLSCREEN));
+        assert!(stuck.look(true, false, at(400)).is_err(), "on its way");
+        assert_eq!(stuck.look(true, false, at(710)), Ok(true));
+        assert!(stuck.look(true, false, at(720)).is_err(), "not every frame");
+        assert_eq!(stuck.look(true, false, at(1410)), Ok(true));
+        assert_eq!(stuck.look(false, false, at(1500)), Ok(false), "gone");
+        assert!(stuck.look(true, false, at(1600)).is_err(), "a new one waits again");
+        assert_eq!(stuck.look(true, true, at(3000)), Ok(false));
+    }
 
     #[test]
     fn locking_pauses_a_video_but_not_sound_alone() {
