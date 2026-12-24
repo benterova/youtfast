@@ -298,7 +298,7 @@ fn history_row(
                 .duration
                 .map(|duration| (watched.position / duration) as f32)
         })
-        .or_else(|| widgets::watched(&state.library, video));
+        .or_else(|| widgets::watched(state, video));
     let selected = state.is_cursor(index);
     ui.push_id(&video.id, |ui| {
         ui.horizontal(|ui| {
@@ -373,8 +373,7 @@ mod tests {
                     account: AccountState::SignedIn(1),
                     account_history: Listing::Ready(vec![HistoryRow {
                         video: Video::from_id("account-only".into()),
-                        when: Some("Today".into()),
-                    }]),
+                        when: Some("Today".into()), left: None }]),
                     ..Default::default()
                 };
                 state.settings.history_sync = HistorySync::Merged;
@@ -442,12 +441,10 @@ mod tests {
             account_history: Listing::Ready(vec![
                 HistoryRow {
                     video: Video::from_id("shared".into()),
-                    when: Some("Today".into()),
-                },
+                    when: Some("Today".into()), left: None },
                 HistoryRow {
                     video: Video::from_id("account-only".into()),
-                    when: Some("Today".into()),
-                },
+                    when: Some("Today".into()), left: None },
             ]),
             ..Default::default()
         };
@@ -553,8 +550,7 @@ mod tests {
             account: AccountState::SignedIn(1),
             account_history: Listing::Ready(vec![HistoryRow {
                 video: Video::from_id("account-only".into()),
-                when: Some("Today".into()),
-            }]),
+                when: Some("Today".into()), left: None }]),
             history_requested_at: Some(1_000_000),
             ..Default::default()
         };
@@ -600,8 +596,7 @@ mod tests {
         state.account_history_generation += 1;
         state.account_history.items_mut().push(HistoryRow {
             video: Video::from_id("later".into()),
-            when: Some("Today".into()),
-        });
+            when: Some("Today".into()), left: None });
         assert_eq!(state.history_rows().len(), 3);
         state.history_filter = HistoryFilter::Device;
         assert_eq!(ids(&state), ["c"]);

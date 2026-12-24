@@ -446,8 +446,7 @@ mod tests {
         let mut state = State {
             account_history: Listing::Ready(vec![HistoryRow {
                 video: private.clone(),
-                when: None,
-            }]),
+                when: None, left: None }]),
             account_watch_later: Listing::Ready(vec![private.clone()]),
             liked: Listing::Ready(vec![private.clone()]),
             for_you: Listing::Ready(vec![private.clone()]),

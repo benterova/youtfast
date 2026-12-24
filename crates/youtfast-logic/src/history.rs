@@ -154,6 +154,37 @@ fn section_date(heading: Option<&str>, now: i64) -> Option<jiff::civil::Date> {
     }
 }
 
+/// Where to go on with a video that the account and maybe this device know.
+/// The later viewing decides; within one day, or when the account's day is
+/// not known, the one that got further does.
+pub fn resume(device: Option<&Watched>, account: &HistoryRow, now: i64) -> Option<f64> {
+    let web = account.left;
+    let Some(device) = device else {
+        return web;
+    };
+    let here = (device.position > 0.0).then_some(device.position);
+    let day = section_date(account.when.as_deref(), now);
+    let seen = account_date(device.at);
+    let (Some(day), Some(seen)) = (day, seen) else {
+        // Older than yesterday, or no heading at all.
+        let recent = account_date(now).and_then(|today| today.yesterday().ok());
+        return if account.when.is_some() && seen.is_some() && seen >= recent {
+            here
+        } else {
+            further(here, web)
+        };
+    };
+    match seen.cmp(&day) {
+        std::cmp::Ordering::Greater => here,
+        std::cmp::Ordering::Less => web.or(here),
+        std::cmp::Ordering::Equal => further(here, web),
+    }
+}
+
+fn further(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    a.into_iter().chain(b).reduce(f64::max)
+}
+
 pub fn account_rows<'a>(account: &'a [HistoryRow], device: &'a [Watched]) -> Vec<Row<'a>> {
     let device: HashMap<_, _> = device
         .iter()
@@ -232,8 +263,7 @@ mod tests {
     fn account(id: &str, day: &str) -> HistoryRow {
         HistoryRow {
             video: Video::from_id(id.into()),
-            when: Some(day.into()),
-        }
+            when: Some(day.into()), left: None }
     }
     fn timestamp(day: &str) -> i64 {
         day.parse::<jiff::civil::Date>()
@@ -316,5 +346,30 @@ mod tests {
         assert_eq!(section_date(Some("Hoje"), 0), None);
         assert_eq!(section_date(None, 0), None);
         assert_eq!(merge(&[], &device, 0).len(), 2);
+    }
+
+    #[test]
+    fn the_later_viewing_decides_where_to_go_on() {
+        let now = 1_800_000_000;
+        let day = 86_400;
+        let row = |when: &str, left| HistoryRow {
+            left,
+            ..account("a", when)
+        };
+        let here = |at, position| Watched {
+            position,
+            ..watched("a", at)
+        };
+        let old = here(now - 3 * day, 100.0);
+        assert_eq!(resume(None, &row("Today", Some(50.0)), now), Some(50.0));
+        assert_eq!(resume(Some(&old), &row("Today", Some(50.0)), now), Some(50.0));
+        assert_eq!(resume(Some(&old), &row("Today", Some(0.0)), now), Some(0.0));
+        assert_eq!(resume(Some(&old), &row("Today", None), now), Some(100.0));
+        let today = here(now, 100.0);
+        assert_eq!(resume(Some(&today), &row("Yesterday", Some(500.0)), now), Some(100.0));
+        assert_eq!(resume(Some(&today), &row("Today", Some(500.0)), now), Some(500.0));
+        assert_eq!(resume(Some(&today), &row("Today", Some(50.0)), now), Some(100.0));
+        assert_eq!(resume(Some(&today), &row("Dec 1", Some(500.0)), now), Some(100.0));
+        assert_eq!(resume(Some(&here(now, 0.0)), &row("Yesterday", Some(500.0)), now), None);
     }
 }

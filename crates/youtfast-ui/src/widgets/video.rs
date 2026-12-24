@@ -18,7 +18,6 @@ use youtfast_app::State;
 use youtfast_appearance::theme::{self, Palette, RADIUS_SMALL};
 use youtfast_core::model::Video;
 use youtfast_core::util;
-use youtfast_storage::library::Library;
 
 /// The duration (or LIVE) in the thumbnail's corner, YouTube's way.
 fn badge(
@@ -275,11 +274,11 @@ fn video_text(
 }
 
 /// The part of `video` watched (0..1), from its resume position.
-pub fn watched(library: &Library, video: &Video) -> Option<f32> {
+pub fn watched(state: &State, video: &Video) -> Option<f32> {
     video
         .duration
         .and_then(|duration| {
-            library
+            state
                 .resume_position(&video.id)
                 .map(|left| left / duration)
         })

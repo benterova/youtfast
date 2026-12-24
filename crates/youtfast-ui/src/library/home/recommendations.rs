@@ -20,15 +20,13 @@ use youtfast_storage::settings::{
     RecommendationPriority as Priority, RecommendationTopic, Recommendations,
 };
 
-/// For you as a grid of cards, under the chips and a line saying where it
-/// comes from; the last card in view asks for the account's next page.
+/// For you as a grid of cards under the chips; the last card in view asks for the account's next page.
 pub(super) fn for_you(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
 
     let visible = matches!(&state.for_you, Listing::Ready(_)).then(|| state.visible_feed());
     let can_select = visible.as_ref().is_some_and(|videos| !videos.is_empty());
     feed_chips(ui, state, can_select, actions);
-    recommendation_controls(ui, state, actions);
     match &state.for_you {
         Listing::Idle => {}
         Listing::Loading => results::loading(ui, state, "recommendations"),
@@ -47,17 +45,6 @@ pub(super) fn for_you(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             .as_ref(),
         ),
         Listing::Ready(_) => {
-            let source = if state.for_you_source == Some(Source::Account) {
-                "Recommended by YouTube for your account"
-            } else {
-                "Ranked on this device"
-            };
-            ui.label(
-                RichText::new(tr(locale, source).as_ref())
-                    .font(theme::regular(13.0))
-                    .color(state.palette.secondary),
-            );
-            ui.add_space(12.0);
             let videos = visible.unwrap_or_default();
             if !videos.is_empty() {
                 results::selection_bar(ui, state, actions);
@@ -128,7 +115,9 @@ pub(crate) fn open_recommendation_panel(ctx: &egui::Context) {
     });
 }
 
-pub(super) fn recommendation_controls(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+/// The panel that tunes the local ranking. It lives in Settings, so For you is
+/// all videos.
+pub(crate) fn recommendation_controls(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
     let palette = &state.palette;
     let saved = &state.settings.recommendations;

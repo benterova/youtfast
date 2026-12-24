@@ -8,6 +8,7 @@ mod shorts;
 pub(super) use feed::feed_grid;
 #[cfg(test)]
 pub(crate) use recommendations::open_recommendation_panel;
+pub(crate) use recommendations::recommendation_controls;
 
 use egui::{RichText, Ui};
 use youtfast_i18n::gettext as tr;
@@ -131,7 +132,7 @@ fn feed_card(
 
     let video = videos[index];
     let selected = state.is_cursor(index);
-    let watched = widgets::watched(&state.library, video);
+    let watched = widgets::watched(state, video);
     let response = widgets::video_card(ui, state, video, watched, selected, width, locale);
     if selected && state.cursor_moved {
         response.clone().scroll_to_me(None);

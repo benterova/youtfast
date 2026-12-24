@@ -33,13 +33,20 @@ const INDEX_REACH: f32 = 96.0;
 /// The page's groups, in order: the name the index lists and the group.
 const GROUPS: [(&str, Group); 7] = [
     ("Appearance", appearance::appearance),
-    ("Playback", preferences::playback),
+    ("Playback", playback),
     ("Sidebar", sidebar::sidebar),
     ("History", preferences::history),
     ("Notifications", preferences::notifications),
     ("Downloads", preferences::downloads),
     ("About", about::about),
 ];
+
+/// Playback, then what tunes the recommendations made on this device.
+fn playback(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    preferences::playback(ui, state, actions);
+    ui.add_space(12.0);
+    crate::library::recommendation_controls(ui, state, actions);
+}
 
 type Group = fn(&mut Ui, &State, &mut Vec<Action>);
 

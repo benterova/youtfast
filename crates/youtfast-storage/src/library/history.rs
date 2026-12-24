@@ -7,7 +7,7 @@ use super::{HISTORY_LIMIT, Library, Watched, take_first};
 use youtfast_core::model::Video;
 
 /// A video left within this many seconds of its start or end starts over.
-const RESUME_MARGIN: f64 = 15.0;
+pub const RESUME_MARGIN: f64 = 15.0;
 
 impl Library {
     /// Device watch history, most recent first.

@@ -457,6 +457,25 @@ impl State {
             && self.settings.history_sync != youtfast_storage::settings::HistorySync::Separate
     }
 
+    /// Where to start a video: where it was left on this device or, signed in,
+    /// anywhere else with the account.
+    pub fn resume_position(&self, id: &str) -> Option<f64> {
+        let row = self
+            .signed_in()
+            .then(|| self.account_history.items())
+            .and_then(|rows| rows.iter().find(|row| row.video.id == id));
+        let Some(row) = row else {
+            return self.library.resume_position(id);
+        };
+        let device = self
+            .library
+            .watched(id)
+            .then(|| self.library.history().iter().find(|w| w.video.id == id))
+            .flatten();
+        youtfast_logic::history::resume(device, row, youtfast_core::util::now())
+            .filter(|left| *left >= youtfast_storage::library::RESUME_MARGIN)
+    }
+
     /// None denotes All, available only to signed-in merged history.
     pub fn history_source(&self) -> Option<Source> {
         use youtfast_logic::history::HistoryFilter;

@@ -118,8 +118,7 @@ fn history(query: &str) -> State {
                         _ => "Monday",
                     }
                     .to_owned(),
-                ),
-            })
+                ), left: None })
             .collect(),
     );
     state

@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 use youtfast_core::model::{ChannelMeta, Span};
 
 #[test]
@@ -203,4 +204,43 @@ fn parse_count_and_ascii_attributed_spans_preserve_exact_output() {
             Span::Text(" here and visit".into()),
         ]
     );
+}
+
+#[test]
+fn history_rows_say_where_the_account_left_them() {
+    let item = |id: &str, extra: Value| {
+        let mut renderer = json!({
+            "videoId": id,
+            "title": { "runs": [{ "text": id }] },
+            "lengthText": { "simpleText": "10:00" }
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            renderer[key] = value.clone();
+        }
+        json!({ "videoRenderer": renderer })
+    };
+    let bar = |percent: u32| {
+        json!([{ "thumbnailOverlayResumePlaybackRenderer": { "percentDurationWatched": percent } }])
+    };
+    let page = json!({ "contents": [{ "itemSectionRenderer": {
+        "header": { "itemSectionHeaderRenderer": { "title": { "simpleText": "Today" } } },
+        "contents": [
+            item("aaaaaaaaaaa", json!({ "thumbnailOverlays": bar(50) })),
+            item("bbbbbbbbbbb", json!({
+                "thumbnailOverlays": bar(50),
+                "navigationEndpoint": { "watchEndpoint": { "startTimeSeconds": 293 } }
+            })),
+            item("ccccccccccc", json!({ "thumbnailOverlays": bar(100) })),
+            item("ddddddddddd", json!({ "thumbnailOverlays": bar(99) })),
+            item("eeeeeeeeeee", json!({})),
+        ]
+    } }] });
+    let (rows, _) = collect_history_and_ctoken(&page);
+    let left: Vec<_> = rows.iter().map(|row| row.left).collect();
+    assert_eq!(left, [Some(300.0), Some(293.0), Some(0.0), Some(0.0), None]);
+    let lockup = json!({ "lockupViewModel": { "contentImage": { "thumbnailViewModel": { "overlays": [{
+        "thumbnailBottomOverlayViewModel": { "progressBar": {
+            "thumbnailOverlayProgressBarViewModel": { "startPercent": 25 } } } }] } } } });
+    assert_eq!(left_at(&lockup, Some(1200.0)), Some(300.0));
+    assert_eq!(left_at(&lockup, None), None);
 }

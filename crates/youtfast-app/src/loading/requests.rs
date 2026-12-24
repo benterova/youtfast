@@ -6,6 +6,9 @@ use super::{
     Request, Slot, Source, Video, View, innertube, util,
 };
 
+/// After how many seconds the account's history is read again for where videos were left.
+const HISTORY_AGE: i64 = 300;
+
 impl App {
     /// Loads what a view shows: always when `force`d (Refresh, a new
     /// sign-in), otherwise only what is not there yet or failed.
@@ -23,6 +26,19 @@ impl App {
         }
         fn stale_fetch<T>(fetch: &Fetch<T>) -> bool {
             matches!(fetch, Fetch::Idle | Fetch::Failed(_))
+        }
+        // Where videos were left elsewhere: the account's history is needed on every page, and again after a while.
+        if view != View::History
+            && self.state.signed_in()
+            && !matches!(self.state.account_history, Listing::Loading)
+            && self
+                .state
+                .history_requested_at
+                .is_none_or(|at| util::now() - at > HISTORY_AGE)
+        {
+            self.state.history_needs_refresh = false;
+            self.state.history_requested_at = Some(util::now());
+            self.request_with_intent(false, Slot::History, Request::History);
         }
         let account = self.state.source() == Source::Account;
         let state = &self.state;

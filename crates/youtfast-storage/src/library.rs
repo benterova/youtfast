@@ -30,6 +30,7 @@ use crate::sync::SyncMetadata;
 use serialization::RawLibrary;
 use youtfast_core::model::{AccountSource, Channel, Video};
 
+pub use history::RESUME_MARGIN;
 pub use playlists::DevicePlaylist;
 
 /// History keeps the most recent this many videos.

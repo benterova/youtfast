@@ -406,6 +406,9 @@ pub struct ChannelAbout {
 pub struct HistoryRow {
     pub video: Video,
     pub when: Option<String>,
+    /// Where YouTube says it was left, in seconds; zero once watched to its
+    /// end, `None` when the page does not say.
+    pub left: Option<f64>,
 }
 
 /// Something loaded from the network, as a view shows it.

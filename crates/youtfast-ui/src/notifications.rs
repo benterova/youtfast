@@ -384,7 +384,7 @@ fn rows(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, page: bool) {
                 let index = start + offset;
                 let video = &videos[index];
                 let selected = page && state.is_cursor(index);
-                let watched = widgets::watched(&state.library, video);
+                let watched = widgets::watched(state, video);
                 let response =
                     widgets::video_row(ui, state, video, None, watched, selected, locale);
                 if selected && state.cursor_moved {

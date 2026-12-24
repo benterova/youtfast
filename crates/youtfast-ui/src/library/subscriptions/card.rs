@@ -402,7 +402,7 @@ fn paint_card_preview_strip(
         state,
         video,
         thumb_rect,
-        widgets::watched(&state.library, video),
+        widgets::watched(state, video),
         locale,
     );
 

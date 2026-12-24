@@ -44,7 +44,7 @@ pub(super) fn queue(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                             let response = ui
                                 .vertical(|ui| {
                                     ui.set_width(width);
-                                    let watched = widgets::watched(&state.library, video);
+                                    let watched = widgets::watched(state, video);
                                     widgets::video_row(
                                         ui, state, video, None, watched, false, locale,
                                     )

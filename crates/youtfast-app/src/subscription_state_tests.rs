@@ -122,16 +122,14 @@ fn visible_library_lists_filter_by_title_and_channel() {
                     channel: Some("3Blue1Brown".into()),
                     ..Video::from_id("hs000000001".into())
                 },
-                when: Some("Today".into()),
-            },
+                when: Some("Today".into()), left: None },
             HistoryRow {
                 video: Video {
                     title: "Rust Lifetimes".into(),
                     channel: Some("Jon Gjengset".into()),
                     ..Video::from_id("hs000000002".into())
                 },
-                when: Some("Today".into()),
-            },
+                when: Some("Today".into()), left: None },
         ]),
         ..State::default()
     };

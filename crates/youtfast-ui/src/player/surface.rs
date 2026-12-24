@@ -94,7 +94,7 @@ pub(super) struct PictureContent<'a> {
     pub demo_synthetic_images: bool,
 }
 
-pub(super) fn picture_rounded(
+pub(crate) fn picture_rounded(
     ui: &mut Ui,
     rect: Rect,
     radius: CornerRadius,
@@ -309,7 +309,7 @@ pub(super) fn progress_strip(
 
 /// White text and icons, and hovers that read over any picture, whatever
 /// the theme.
-pub(super) fn on_video_style(ui: &mut Ui) {
+pub(crate) fn on_video_style(ui: &mut Ui) {
     let visuals = ui.visuals_mut();
     visuals.override_text_color = Some(Color32::WHITE);
     visuals.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(36);

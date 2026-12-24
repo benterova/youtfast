@@ -369,7 +369,7 @@ fn rows<'a>(
             |ui, index| {
                 let video = videos[index];
                 let selected = state.is_cursor(index);
-                let watched = widgets::watched(&state.library, video);
+                let watched = widgets::watched(state, video);
                 let response = if large {
                     widgets::video_row_large(ui, state, video, watched, selected, locale)
                 } else {
