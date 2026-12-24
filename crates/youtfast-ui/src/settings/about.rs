@@ -96,6 +96,9 @@ pub(super) fn about(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 &status_description,
                 CONTROL_WIDTH,
                 |ui| {
+                    if !updater::ENABLED {
+                        return;
+                    }
                     let raised = widgets::on_card(palette);
                     match &state.update {
                         UpdateState::Available(release) if release.can_self_update() => {
@@ -165,35 +168,37 @@ pub(super) fn about(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                     }
                 },
             );
-            ui.add_space(12.0);
-            let notify_on = state.settings.update_notifications;
-            if switch_row(
-                ui,
-                palette,
-                &tr(locale, "Notify about new versions"),
-                &tr(
-                    locale,
-                    "Show a system notification when a new version is available and ask if you want to update.",
-                ),
-                notify_on,
-                &tr(locale, "Notify about new versions"),
-            ) {
-                actions.push(Action::SetUpdateNotifications(!notify_on));
-            }
-            ui.add_space(12.0);
-            let auto_update = state.settings.auto_update;
-            if switch_row(
-                ui,
-                palette,
-                &tr(locale, "Automatic updates (minor and patch)"),
-                &tr(
-                    locale,
-                    "Automatically download and install minor (0.x.0) and patch (0.0.x) updates and display the changelog of what changed. Major versions (x.0.0) always require clicking Update manually.",
-                ),
-                auto_update,
-                &tr(locale, "Automatic updates (minor and patch)"),
-            ) {
-                actions.push(Action::SetAutoUpdate(!auto_update));
+            if updater::ENABLED {
+                ui.add_space(12.0);
+                let notify_on = state.settings.update_notifications;
+                if switch_row(
+                    ui,
+                    palette,
+                    &tr(locale, "Notify about new versions"),
+                    &tr(
+                        locale,
+                        "Show a system notification when a new version is available and ask if you want to update.",
+                    ),
+                    notify_on,
+                    &tr(locale, "Notify about new versions"),
+                ) {
+                    actions.push(Action::SetUpdateNotifications(!notify_on));
+                }
+                ui.add_space(12.0);
+                let auto_update = state.settings.auto_update;
+                if switch_row(
+                    ui,
+                    palette,
+                    &tr(locale, "Automatic updates (minor and patch)"),
+                    &tr(
+                        locale,
+                        "Automatically download and install minor (0.x.0) and patch (0.0.x) updates and display the changelog of what changed. Major versions (x.0.0) always require clicking Update manually.",
+                    ),
+                    auto_update,
+                    &tr(locale, "Automatic updates (minor and patch)"),
+                ) {
+                    actions.push(Action::SetAutoUpdate(!auto_update));
+                }
             }
 
             let active_changelog: Option<(String, String)> = match &state.update {
@@ -315,6 +320,7 @@ mod tests {
     use egui::vec2;
 
     #[test]
+    #[ignore = "this build has no updater to show"]
     fn about_section_shows_version_auto_update_changelog_and_major_manual_button() {
         use youtfast_desktop::updater::{
             CURRENT_VERSION, InstallMethod, ReleaseInfo, UpdateKind, UpdateState,

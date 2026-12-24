@@ -124,7 +124,9 @@ pub(super) fn shorts_shelf(ui: &mut Ui, state: &State, actions: &mut Vec<Action>
                 if let Some(target) = shelf.pending_offset.take() {
                     scroll = scroll.horizontal_scroll_offset(target);
                 }
-                let output = scroll.show(ui, |ui| {
+                let id = ui.make_persistent_id(egui::IdSalt::new("shorts"));
+                let sideways = egui::Vec2b::new(true, false);
+                let output = youtfast_app::touch::axis::show(ui, id, sideways, scroll, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = SHORT_CARD_GAP;
                         for video in shorts {

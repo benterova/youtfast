@@ -24,20 +24,21 @@ pub use render::{GetProcAddress, NativeDisplay, VideoSurface};
 
 mod controls;
 mod events;
+mod formats;
 mod loading;
 mod tracks;
 
 use events::PlaybackEvents;
 pub use events::{Event, Failure};
+pub use formats::set_smooth;
 pub use loading::DirectLoad;
 use loading::raw_options;
 use tracks::Tracks;
 pub use tracks::{Status, Subtitle};
 
-/// The streams mpv asks yt-dlp for: the best video with the best sound, or
-/// the best single file when a video has no separate streams. "Best" is
-/// bounded by the format sort [`Mpv::set_max_resolution`] sets.
-const FORMAT: &str = "bv*+ba/b";
+/// The streams mpv asks yt-dlp for. "Best" is bounded by the format sort
+/// [`Mpv::set_max_resolution`] sets.
+const FORMAT: &str = formats::VIDEO;
 /// What yt-dlp is asked for in audio-only mode: best audio, falling back to
 /// best combined stream.
 const AUDIO_FORMAT: &str = "ba/b";
@@ -160,6 +161,9 @@ pub struct Mpv {
     /// `demuxer-cache-time` so background prefetch does not wake ROOT, while
     /// discrete events such as `Event::Idle` still arrive.
     background: bool,
+    /// The window is hidden or the screen locked: no picture is decoded and
+    /// the position is read rarely.
+    unseen: bool,
     /// `time-pos` and `demuxer-cache-time` are read on a timer instead of observed:
     /// without observing them per packet/change, mpv does not wake an entire frame
     /// just to nudge the seek/cache bars.
@@ -175,6 +179,8 @@ pub struct Mpv {
 
 /// How often the position is read while playing without a picture.
 const POSITION_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+/// The same while nobody can see it.
+const POSITION_EVERY_UNSEEN: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Mpv {
     /// Starts mpv with its video output set to the render API, so nothing
@@ -199,9 +205,22 @@ impl Mpv {
         let raw_options = raw_options(max_resolution, &captions);
         let volume = volume.clamp(0.0, 100.0);
         let initial_volume = volume_text(volume);
-        let options: [(&CStr, &str); 18] = [
+        let decoder = std::env::var("YOUTFAST_HWDEC").ok();
+        let options: [(&CStr, &str); 27] = [
             (c"vo", "libmpv"),
-            (c"hwdec", "auto-safe"),
+            (c"hwdec", formats::decoder(decoder.as_deref())),
+            (c"hwdec-codecs", "h264,hevc,vp9"),
+            // Late pictures are dropped before they cost decoding.
+            (c"framedrop", "decoder+vo"),
+            // What mpv's "fast" profile sets: the GPU's own bilinear scaling in one pass. The default filters cost a
+            // small GPU several passes for every picture.
+            (c"scale", "bilinear"),
+            (c"dscale", "bilinear"),
+            (c"dither", "no"),
+            (c"correct-downscaling", "no"),
+            (c"linear-downscaling", "no"),
+            (c"sigmoid-upscaling", "no"),
+            (c"hdr-compute-peak", "no"),
             (c"ytdl", "yes"),
             (c"ytdl-format", FORMAT),
             (c"ytdl-raw-options", &raw_options),
@@ -333,6 +352,7 @@ impl Mpv {
             audio_only: false,
             pip_open: false,
             background: false,
+            unseen: false,
             position_polled: false,
             stop_pending: false,
             file_started: false,
@@ -401,17 +421,42 @@ impl Mpv {
     pub fn set_audio_only(&mut self, audio_only: bool) -> Result<(), Error> {
         self.audio_only = audio_only;
         let format = if audio_only { AUDIO_FORMAT } else { FORMAT };
-        let vid = if audio_only { "no" } else { "auto" };
+        let vid = if audio_only || self.unseen {
+            "no"
+        } else {
+            "auto"
+        };
         self.set_property("ytdl-format", format)?;
         self.set_property("vid", vid)?;
-        self.set_position_polled(self.audio_only || self.pip_open || self.background)
+        self.set_position_polled(self.polled())
     }
 
     /// Tells mpv whether Picture-in-Picture is open so `time-pos` and
     /// `demuxer-cache-time` are polled instead of waking every change.
     pub fn set_pip_open(&mut self, pip_open: bool) -> Result<(), Error> {
         self.pip_open = pip_open;
-        self.set_position_polled(self.audio_only || self.pip_open || self.background)
+        self.set_position_polled(self.polled())
+    }
+
+    /// Stops decoding pictures while the window is hidden or the screen is
+    /// locked, and starts again after. The sound goes on.
+    pub fn set_unseen(&mut self, unseen: bool) -> Result<(), Error> {
+        if self.unseen == unseen {
+            return Ok(());
+        }
+        self.unseen = unseen;
+        if !self.audio_only {
+            self.set_property("vid", if unseen { "no" } else { "auto" })?;
+        }
+        self.set_position_polled(self.polled())
+    }
+
+    pub fn unseen(&self) -> bool {
+        self.unseen
+    }
+
+    fn polled(&self) -> bool {
+        self.audio_only || self.pip_open || self.background || self.unseen
     }
 
     /// Marks this player as resting in the background warm/idle pool so
@@ -419,7 +464,7 @@ impl Mpv {
     /// Discrete events (such as `Event::Idle`) keep waking normally.
     pub fn set_background(&mut self, background: bool) -> Result<(), Error> {
         self.background = background;
-        self.set_position_polled(self.audio_only || self.pip_open || self.background)
+        self.set_position_polled(self.polled())
     }
 
     /// Switches `time-pos` and `demuxer-cache-time` between being observed
@@ -456,6 +501,31 @@ impl Mpv {
             }
         };
         check(code, "observing the position")
+    }
+
+    /// What decodes and how many pictures were lost, for measuring.
+    pub fn stats(&self) -> String {
+        [
+            ("decoder", "hwdec-current"),
+            ("codec", "video-codec"),
+            ("width", "width"),
+            ("height", "height"),
+            ("fps", "container-fps"),
+            ("dropped", "frame-drop-count"),
+            ("dropped-decoder", "decoder-frame-drop-count"),
+            ("late", "vo-delayed-frame-count"),
+            ("position", "time-pos"),
+            ("speed", "speed"),
+            ("paused", "pause"),
+        ]
+        .map(|(name, property)| {
+            let value = self.get_property(property);
+            format!(
+                "{name}={}",
+                value.as_deref().unwrap_or("-").replace(' ', "_")
+            )
+        })
+        .join(" ")
     }
 
     fn get_double(&self, name: &CStr) -> Option<f64> {
@@ -662,8 +732,14 @@ impl Mpv {
             self.status.cached_until = self.get_double(c"demuxer-cache-time").unwrap_or(0.0);
             if self.is_playing() {
                 // SAFETY: the boxed context lives until Drop.
-                unsafe { &*self.wakeup }
-                    .request_repaint_after_for(POSITION_EVERY, egui::ViewportId::ROOT);
+                unsafe { &*self.wakeup }.request_repaint_after_for(
+                    if self.unseen {
+                        POSITION_EVERY_UNSEEN
+                    } else {
+                        POSITION_EVERY
+                    },
+                    egui::ViewportId::ROOT,
+                );
             }
         }
         // If `stop()` ran while no file had started (already idle, or a quick

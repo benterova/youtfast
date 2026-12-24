@@ -202,7 +202,7 @@ pub fn video_interactions_at(
     }
     let menu_rect = Rect::from_center_size(
         pos2(response.rect.right() - 16.0, response.rect.bottom() - 48.0),
-        vec2(30.0, 30.0),
+        egui::Vec2::splat(crate::tablet::target(ui.ctx(), 30.0)),
     );
     let menu = ui
         .interact(menu_rect, response.id.with("more-menu"), Sense::click())
@@ -238,7 +238,10 @@ pub fn video_interactions_at(
     egui::Popup::menu(&menu).show(|ui| {
         crate::results::video_menu_items(ui, state, video, actions);
     });
-    if response.hovered() || response.has_focus() || ui.rect_contains_pointer(response.rect) {
+    // Under a finger they would appear with the tap and take the next one; the menu has both.
+    if !crate::tablet::on(ui.ctx())
+        && (response.hovered() || response.has_focus() || ui.rect_contains_pointer(response.rect))
+    {
         let clock = Rect::from_min_size(
             response.rect.left_top() + vec2(10.0, 10.0),
             vec2(32.0, 32.0),

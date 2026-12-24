@@ -3,4 +3,5 @@
 
 pub mod diagnostics;
 pub mod instance;
+pub mod session;
 pub mod updater;

@@ -31,6 +31,12 @@ pub(crate) fn active_rect(ctx: &egui::Context) -> Option<Rect> {
         .map(|(_, rect)| rect)
 }
 
+/// Says that the video of another page is drawn in `rect`, so notices stay clear of it.
+pub(crate) fn set_active_rect(ctx: &egui::Context, rect: Rect) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(MINI_RECT_ID), (frame, rect)));
+}
+
 /// The corner player other pages show while a video is open: a rounded
 /// video box with play, close and back-to-the-page over it on hover, and a
 /// thin progress line along its bottom edge. A click on the picture goes

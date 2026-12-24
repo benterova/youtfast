@@ -34,7 +34,13 @@ pub(super) fn queue(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 let row = ui
                     .push_id(&video.id, |ui| {
                         ui.horizontal_top(|ui| {
-                            let width = (ui.available_width() - 36.0).max(120.0);
+                            let tablet = crate::tablet::on(ui.ctx());
+                            let beside = if tablet {
+                                crate::tablet::TARGET + 8.0
+                            } else {
+                                36.0
+                            };
+                            let width = (ui.available_width() - beside).max(120.0);
                             let response = ui
                                 .vertical(|ui| {
                                     ui.set_width(width);
@@ -46,44 +52,47 @@ pub(super) fn queue(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                 .inner;
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
-                                let handle = ui
-                                    .add(
-                                        Icon::More
-                                            .image(state.palette.secondary, 16.0)
-                                            .sense(Sense::drag()),
-                                    )
-                                    .on_hover_text(tr(locale, "Drag to reorder"));
-                                handle.dnd_set_drag_payload(QueueDrag(video.id.clone()));
-                                ui.add_enabled_ui(index > 0, |ui| {
-                                    if widgets::icon_button(
-                                        ui,
-                                        Icon::ChevronUp,
-                                        14.0,
-                                        &tr(locale, "Move up"),
-                                    )
-                                    .clicked()
-                                    {
-                                        actions.push(Action::MoveQueue {
-                                            from: index,
-                                            to: index - 1,
-                                        });
-                                    }
-                                });
-                                ui.add_enabled_ui(index + 1 < state.queue.len(), |ui| {
-                                    if widgets::icon_button(
-                                        ui,
-                                        Icon::ChevronDown,
-                                        14.0,
-                                        &tr(locale, "Move down"),
-                                    )
-                                    .clicked()
-                                    {
-                                        actions.push(Action::MoveQueue {
-                                            from: index,
-                                            to: index + 1,
-                                        });
-                                    }
-                                });
+                                // Three buttons for a finger are taller than the row; its menu moves it.
+                                if !tablet {
+                                    let handle = ui
+                                        .add(
+                                            Icon::More
+                                                .image(state.palette.secondary, 16.0)
+                                                .sense(Sense::drag()),
+                                        )
+                                        .on_hover_text(tr(locale, "Drag to reorder"));
+                                    handle.dnd_set_drag_payload(QueueDrag(video.id.clone()));
+                                    ui.add_enabled_ui(index > 0, |ui| {
+                                        if widgets::icon_button(
+                                            ui,
+                                            Icon::ChevronUp,
+                                            14.0,
+                                            &tr(locale, "Move up"),
+                                        )
+                                        .clicked()
+                                        {
+                                            actions.push(Action::MoveQueue {
+                                                from: index,
+                                                to: index - 1,
+                                            });
+                                        }
+                                    });
+                                    ui.add_enabled_ui(index + 1 < state.queue.len(), |ui| {
+                                        if widgets::icon_button(
+                                            ui,
+                                            Icon::ChevronDown,
+                                            14.0,
+                                            &tr(locale, "Move down"),
+                                        )
+                                        .clicked()
+                                        {
+                                            actions.push(Action::MoveQueue {
+                                                from: index,
+                                                to: index + 1,
+                                            });
+                                        }
+                                    });
+                                }
                                 if widgets::icon_button(
                                     ui,
                                     Icon::Close,
@@ -120,6 +129,21 @@ pub(super) fn queue(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                     actions.push(Action::MoveQueue { from, to: index });
                 }
                 response.context_menu(|ui| {
+                    if index > 0 && ui.button(tr(locale, "Move up")).clicked() {
+                        actions.push(Action::MoveQueue {
+                            from: index,
+                            to: index - 1,
+                        });
+                        ui.close();
+                    }
+                    if index + 1 < state.queue.len() && ui.button(tr(locale, "Move down")).clicked()
+                    {
+                        actions.push(Action::MoveQueue {
+                            from: index,
+                            to: index + 1,
+                        });
+                        ui.close();
+                    }
                     if ui.button(tr(locale, "Remove from queue")).clicked() {
                         actions.push(Action::Dequeue(video.id.clone()));
                         ui.close();

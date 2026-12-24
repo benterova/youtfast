@@ -2,7 +2,8 @@
 
 use super::{
     Action, Align, CornerRadius, Frame, Icon, Key, Layout, Margin, RADIUS, Sense, State, Stroke,
-    UiBuilder, View, command_line_id, downloads, notifications, theme, tr, trf, vec2, widgets,
+    UiBuilder, View, command_line_id, downloads, notifications, tablet, theme, tr, trf, vec2,
+    widgets,
 };
 
 /// The top bar: back, forward and refresh, the search field centred (Enter
@@ -405,8 +406,10 @@ pub(super) fn suggestions(
                     ui.set_width(row_width);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (index, text) in state.suggestions.iter().enumerate() {
-                        let (rect, response) =
-                            ui.allocate_exact_size(vec2(row_width, 34.0), Sense::click());
+                        let (rect, response) = ui.allocate_exact_size(
+                            vec2(row_width, tablet::target(ui.ctx(), 34.0)),
+                            Sense::click(),
+                        );
                         let selected = state.suggestion_cursor == Some(index);
                         let hover = widgets::hover_fade(ui, &response);
                         if selected || hover > 0.0 {

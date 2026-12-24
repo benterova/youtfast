@@ -121,7 +121,7 @@ pub(super) fn rating_pill(
     disliked: bool,
     enabled: bool,
 ) -> (Response, Response) {
-    let height = 34.0;
+    let height = crate::tablet::target(ui.ctx(), 34.0);
     let icon = 18.0;
     let pad = 14.0;
     let font = if liked {

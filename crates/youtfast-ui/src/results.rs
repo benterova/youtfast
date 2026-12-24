@@ -150,10 +150,11 @@ pub(crate) fn listing_keys(
 /// A page's central panel with DESIGN.md's padding: 24 px at the sides,
 /// 16 px at the top.
 pub fn panel(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    let side = if crate::tablet::on(ui.ctx()) { 16 } else { 24 };
     let frame = egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
-        left: 24,
-        right: 24,
-        top: 16,
+        left: side,
+        right: side,
+        top: side - 8,
         bottom: 0,
     });
     egui::CentralPanel::default()

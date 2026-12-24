@@ -293,7 +293,12 @@ pub fn on_card(palette: &Palette) -> Palette {
 /// `surface_active` when selected (the keyboard's cursor). `parts` are
 /// `(text, colour)` runs.
 pub fn row(ui: &mut Ui, palette: &Palette, selected: bool, parts: &[(&str, Color32)]) -> Response {
-    let single_height = line(ui) + 12.0;
+    let padding = if crate::tablet::on(ui.ctx()) {
+        26.0
+    } else {
+        12.0
+    };
+    let single_height = line(ui) + padding;
     let top = ui.next_widget_position().y;
     let clip = ui.clip_rect();
     let avail = ui.available_width();
@@ -313,7 +318,7 @@ pub fn row(ui: &mut Ui, palette: &Palette, selected: bool, parts: &[(&str, Color
         job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
     }
     let galley = ui.painter().layout_job(job);
-    let height = galley.rect.height().max(line(ui)) + 12.0;
+    let height = galley.rect.height().max(line(ui)) + padding;
     let (rect, response) = ui.allocate_exact_size(vec2(avail, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
@@ -363,7 +368,10 @@ pub fn avatar(ui: &Ui, palette: &Palette, url: Option<&str>, name: &str, rect: R
 /// `selected` marks the channel whose page is open.
 pub fn channel_item(ui: &mut Ui, palette: &Palette, channel: &Channel, selected: bool) -> Response {
     let size = 24.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), crate::tablet::target(ui.ctx(), 36.0)),
+        Sense::click(),
+    );
     if !ui.is_rect_visible(rect) {
         return response;
     }

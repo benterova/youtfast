@@ -19,6 +19,10 @@ use youtfast_mpv::Status;
 const MENU_WIDTH: f32 = 280.0;
 const MENU_ROW: f32 = 36.0;
 
+fn row_height(ctx: &egui::Context) -> f32 {
+    crate::tablet::target(ctx, MENU_ROW)
+}
+
 fn row_ids() -> egui::Id {
     egui::Id::new("player-menu-rows")
 }
@@ -97,8 +101,10 @@ pub(super) fn menu(
 ) -> bool {
     let locale: Locale = state.settings.language;
     let rows = menu_rows(state, status, live);
+    let rows =
+        rows - usize::from(crate::tablet::on(ui.ctx()) && state.player_menu == PlayerMenu::Main);
     let room = (video.height() - STRIP - 24.0).max(MENU_ROW * 2.0);
-    let height = (rows as f32 * MENU_ROW + 16.0).min(room);
+    let height = (rows as f32 * row_height(ui.ctx()) + 16.0).min(room);
     // A portrait video can be narrower than a usable settings menu. Let
     // the foreground menu use the surrounding page while staying inside
     // the window; otherwise hidden Short controls would be inaccessible.
@@ -281,11 +287,14 @@ fn menu_rows(state: &State, status: &Status, live: bool) -> usize {
 /// has loaded.
 fn offered(state: &State) -> Vec<Resolution> {
     if state.resolutions.is_empty() {
-        [2160, 1440, 1080, 720, 480, 360]
+        [1080, 720, 480, 360]
             .map(|lines| Resolution { lines, fps: 0 })
             .to_vec()
     } else {
-        state.resolutions.clone()
+        // The streams end where the chip does.
+        let mut offered = state.resolutions.clone();
+        offered.retain(|resolution| resolution.lines <= Quality::AUTO);
+        offered
     }
 }
 
@@ -297,16 +306,18 @@ fn main_menu(
     actions: &mut Vec<Action>,
 ) {
     let locale: Locale = state.settings.language;
-    if value_row(
-        ui,
-        &if state.fullscreen {
-            tr(locale, "Exit full screen")
-        } else {
-            tr(locale, "Full screen")
-        },
-        "F",
-    )
-    .clicked()
+    // The tablet has a button for it.
+    if !crate::tablet::on(ui.ctx())
+        && value_row(
+            ui,
+            &if state.fullscreen {
+                tr(locale, "Exit full screen")
+            } else {
+                tr(locale, "Full screen")
+            },
+            "F",
+        )
+        .clicked()
     {
         actions.push(Action::ToggleFullscreen);
         state.player_menu = PlayerMenu::Closed;
@@ -399,8 +410,10 @@ fn main_menu(
 
 /// A menu row: the hover tint across it.
 fn menu_row(ui: &mut Ui) -> (Rect, egui::Response) {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), MENU_ROW), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), row_height(ui.ctx())),
+        Sense::click(),
+    );
     register_row(ui.ctx(), &response);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

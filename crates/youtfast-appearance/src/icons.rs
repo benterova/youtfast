@@ -48,6 +48,7 @@ fastframe_icons::icons! {
         Share => "share-2",
         Bookmark => "bookmark",
         BookmarkFilled => "bookmark-filled",
+        SkipBack => "skip-back",
         SkipForward => "skip-forward",
         Captions => "captions",
         AudioOnly => "headphones",

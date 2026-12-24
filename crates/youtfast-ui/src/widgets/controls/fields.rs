@@ -27,7 +27,7 @@ pub fn text_input(
     config: TextInputConfig<'_>,
 ) -> Response {
     let spec = style_spec(ui);
-    let height = 32.0;
+    let height = crate::tablet::target(ui.ctx(), 32.0);
     let width = config.width.min(ui.available_width()).max(60.0);
     let (rect, hover_response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let focused = ui.memory(|m| m.has_focus(config.id));
@@ -152,7 +152,7 @@ pub fn search_field_with_submit(
     }: SearchField<'_>,
 ) -> (Response, bool) {
     let spec = style_spec(ui);
-    let height = 36.0;
+    let height = crate::tablet::target(ui.ctx(), 36.0);
     let (rect, hover_response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let focused = ui.memory(|memory| memory.has_focus(id));
     let focus_t = ui.ctx().animate_bool(id.with("focused"), focused);
@@ -198,7 +198,10 @@ pub fn search_field_with_submit(
     );
     let search_center = pos2(rect.left() + 20.0, rect.center().y);
     let submitted = if let Some(label) = submit_label {
-        let button = Rect::from_center_size(search_center, vec2(28.0, 28.0));
+        let button = Rect::from_center_size(
+            search_center,
+            egui::Vec2::splat(crate::tablet::target(ui.ctx(), 28.0).min(rect.height() - 4.0)),
+        );
         let submit = ui.interact(button, id.with("submit"), Sense::click());
         submit.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
@@ -212,8 +215,10 @@ pub fn search_field_with_submit(
         false
     };
     if clear {
-        let button =
-            Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), vec2(24.0, 24.0));
+        let button = Rect::from_center_size(
+            pos2(rect.right() - 20.0, rect.center().y),
+            egui::Vec2::splat(crate::tablet::target(ui.ctx(), 24.0).min(rect.height() - 4.0)),
+        );
         let clear_response = ui.interact(button, id.with("clear"), Sense::click());
         clear_response.widget_info(|| {
             egui::WidgetInfo::labeled(

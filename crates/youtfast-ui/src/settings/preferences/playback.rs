@@ -31,18 +31,32 @@ pub(crate) fn playback(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 actions.push(Action::SetAutoplay(!autoplay));
             }
             ui.add_space(12.0);
-            let scroll_miniplayer = state.settings.scroll_miniplayer;
+            let smooth = state.settings.smooth;
             if switch_row(
                 ui,
                 palette,
-                &tr(locale, "Miniplayer while scrolling"),
-                &tr(
-                    locale,
-                    "Keep the video visible when scrolling down to the comments.",
-                ),
-                scroll_miniplayer,
-                &tr(locale, "Miniplayer while scrolling"),
+                &tr(locale, "60 frames a second"),
+                &tr(locale, "Smoother sport and games. Off saves power."),
+                smooth,
+                &tr(locale, "60 frames a second"),
             ) {
+                actions.push(Action::SetSmooth(!smooth));
+            }
+            ui.add_space(12.0);
+            let scroll_miniplayer = state.settings.scroll_miniplayer;
+            if !crate::tablet::on(ui.ctx())
+                && switch_row(
+                    ui,
+                    palette,
+                    &tr(locale, "Miniplayer while scrolling"),
+                    &tr(
+                        locale,
+                        "Keep the video visible when scrolling down to the comments.",
+                    ),
+                    scroll_miniplayer,
+                    &tr(locale, "Miniplayer while scrolling"),
+                )
+            {
                 actions.push(Action::SetScrollMiniplayer(!scroll_miniplayer));
             }
             ui.add_space(12.0);

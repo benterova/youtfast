@@ -9,12 +9,14 @@ mod layout;
 mod menus;
 mod queue;
 mod shorts;
+mod tablet;
 mod video;
 use layout::{
     GAP, METADATA_RESERVE, WIDE, theater_columns, video_box, watch_aspect, watch_columns,
 };
 use queue::{queue, related, up_next};
 use shorts::shorts;
+pub(crate) use tablet::{fullscreen_tablet, show_tablet};
 use video::{about_video, video_pane};
 
 use egui::{

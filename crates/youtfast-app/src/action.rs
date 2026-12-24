@@ -96,6 +96,8 @@ pub enum Action {
     ToggleTheater,
     ToggleMiniPlayer,
     SetScrollMiniplayer(bool),
+    /// Up to 60 frames a second, or up to 30.
+    SetSmooth(bool),
     /// The sidebar's buttons: their order and which are shown.
     SetSidebar(Vec<youtfast_storage::settings::SidebarEntry>),
     SetPlaybackBuffer(youtfast_storage::settings::PlaybackBuffer),

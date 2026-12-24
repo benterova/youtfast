@@ -34,6 +34,18 @@ pub(super) fn about_video(
     status: Option<&Status>,
     actions: &mut Vec<Action>,
 ) {
+    details(ui, state, watching, status, actions);
+    comments(ui, state, actions);
+}
+
+/// [`about_video`] without the comments.
+pub(super) fn details(
+    ui: &mut Ui,
+    state: &mut State,
+    watching: &Video,
+    status: Option<&Status>,
+    actions: &mut Vec<Action>,
+) {
     let locale: Locale = state.settings.language;
     let palette = state.palette;
     // A video opened from a link has no title until mpv reads it.
@@ -79,7 +91,6 @@ pub(super) fn about_video(
     description(ui, state, watching, actions);
     crate::extras::transcript(ui, state, status, actions);
     chapters(ui, state, status, actions);
-    comments(ui, state, actions);
 }
 
 /// YouTube's line under the title: the channel's round avatar, name and

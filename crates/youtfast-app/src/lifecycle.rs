@@ -43,6 +43,11 @@ impl App {
 
         let mut settings =
             Settings::load(&dirs.settings()).context("could not safely load the settings")?;
+        mpv::set_smooth(settings.smooth);
+        // The tablet has little memory: the smaller buffer until somebody chooses.
+        if !dirs.settings().exists() {
+            settings.playback_buffer = youtfast_storage::settings::PlaybackBuffer::Compact;
+        }
         settings.device_sync = settings.device_sync.clone().sanitized();
         settings.recommendations = settings.recommendations.clone().sanitized();
         // The quality eframe's storage kept before the settings file
@@ -75,6 +80,7 @@ impl App {
             applied_interface_style: applied_style,
             sync_port_draft: settings.device_sync.port.to_string(),
             settings,
+            tablet: crate::Tablet::on(),
             browser: "chromium".to_owned(),
             browser_profiles: Vec::new(),
             browsers: Vec::new(),
@@ -83,12 +89,18 @@ impl App {
         state.refresh_sync_addresses();
         let gl_proc_address = cc.get_proc_address.clone();
         let native_display = native_display(cc);
+        // One player at a time: each more costs memory and one of the few sessions of the video chip.
+        let warm_slots = if state.tablet.on {
+            0
+        } else {
+            watch::MAX_WARM_SLOTS
+        };
         let mut app = Self {
             state,
             backend,
             dirs,
             player: None,
-            warm_pool: WarmPool::new(watch::MAX_WARM_SLOTS),
+            warm_pool: WarmPool::new(warm_slots),
             playback_browser: None,
             started_at: Instant::now(),
             gl_proc_address,
@@ -132,6 +144,12 @@ impl App {
             speed_channel_applied: false,
             remote: guard.commands(),
             media: now_playing::MediaControls::start(ctx),
+            session: {
+                let ctx = ctx.clone();
+                youtfast_desktop::session::Session::start(move || ctx.request_repaint())
+            },
+            hidden_since: None,
+            stats_at: None,
             fonts,
             _instance: guard,
             pending_update: None,
@@ -164,7 +182,6 @@ impl App {
         if app.state.settings.device_sync.enabled {
             app.sync_devices_now(false);
         }
-        app.backend.send(Command::LoadBrowserProfiles);
         app.set_alerts_timer();
         app.refresh_theme_list();
         if let (Some(version), Some(changelog)) = (
@@ -178,8 +195,8 @@ impl App {
         {
             app.state.full_changelog_open = true;
         }
-        let schedule_updates =
-            app.state.settings.update_notifications || app.state.settings.auto_update;
+        let schedule_updates = youtfast_desktop::updater::ENABLED
+            && (app.state.settings.update_notifications || app.state.settings.auto_update);
         app.backend
             .send(Command::SetUpdateSchedule(schedule_updates));
         if schedule_updates {

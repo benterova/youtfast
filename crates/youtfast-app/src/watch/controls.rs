@@ -53,12 +53,34 @@ impl App {
     }
 
     // Local vid switches (and a refused network reload) have no new Loaded event.
-    fn resume_loaded_picture(&self) {
+    pub(crate) fn resume_loaded_picture(&self) {
         if self.state.player_error.is_none()
             && self.player.as_ref().is_some_and(Mpv::has_loaded_file)
             && let Some(surface) = &self.surface
         {
             surface.allow_frames();
+        }
+    }
+
+    /// Allows 60 frames a second or not, for the open video too.
+    pub(crate) fn set_smooth(&mut self, on: bool) {
+        self.state.settings.smooth = on;
+        self.save_settings();
+        mpv::set_smooth(on);
+        let limit = self.state.settings.quality.limit();
+        self.evict_all_warm_slots();
+        for (_, slot) in self.warm_pool.slots_mut() {
+            if let Err(error) = slot.player.set_max_resolution(limit) {
+                log::warn!("mpv: {error}");
+            }
+        }
+        if let Some(player) = &mut self.player
+            && let Err(error) = player.set_max_resolution(limit)
+        {
+            log::warn!("mpv: {error}");
+        }
+        if !self.state.playing_local && !self.state.audio_only {
+            self.reload_playback(false);
         }
     }
 

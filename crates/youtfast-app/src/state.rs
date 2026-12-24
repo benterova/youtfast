@@ -44,6 +44,8 @@ pub enum SyncStatus {
 pub struct State {
     pub video_tabs: youtfast_logic::video_tabs::VideoTabs<TabSnapshot>,
     pub cast: cast::State,
+    /// The tablet interface and what it keeps between frames.
+    pub tablet: crate::Tablet,
     pub view: View,
     /// The search field's text.
     pub query: String,

@@ -124,12 +124,12 @@ fn a_failed_yt_dlp_run_is_not_reported_as_a_stream_format() {
 fn yt_dlp_is_asked_for_the_captions_languages() {
     assert_eq!(
         raw_options(1080, &["pt".to_owned(), "en".to_owned()]),
-        "format-sort=res:1080,write-auto-subs=,sub-langs=[pt(-[a-zA-Z0-9]+)?,en(-[a-zA-Z0-9]+)?,.*-orig,-live_chat]"
+        "format-sort=[res:1080,fps:60,vcodec:h264],write-auto-subs=,sub-langs=[pt(-[a-zA-Z0-9]+)?,en(-[a-zA-Z0-9]+)?,.*-orig,-live_chat]"
     );
     // Nothing that could close the brackets gets in.
     assert_eq!(
         raw_options(720, &["e]n".to_owned(), String::new(), "pt-BR".to_owned()]),
-        "format-sort=res:720,write-auto-subs=,sub-langs=[.*-orig,-live_chat]"
+        "format-sort=[res:720,fps:60,vcodec:h264],write-auto-subs=,sub-langs=[.*-orig,-live_chat]"
     );
 }
 

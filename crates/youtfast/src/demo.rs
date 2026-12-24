@@ -66,6 +66,7 @@ pub fn run(cli: &crate::Cli) -> eframe::Result {
                 d.insert_temp(egui::Id::new("synthetic-picture"), player_picture);
             });
             let mut state = fixture(&page);
+            state.tablet = youtfast_app::Tablet::on();
             if page == "player-error" {
                 state.player_error =
                     Some(youtfast_app::failure_message(youtfast_mpv::Failure::Other).into());
@@ -169,7 +170,7 @@ pub(crate) fn fixture(page: &str) -> State {
     state.page = Some(Page::Channel(channel.clone()));
     state.watching = Some(videos[0].clone());
     state.queue = videos[1..4].to_vec();
-    state.details=Fetch::Ready(Details{id:videos[0].id.clone(),title:videos[0].title.clone(),channel,subscribers:Some(120_000),views:12500,likes:Some(340),description:vec![Span::Text("A demo description with chapters, content and video information. All data in this window is synthetic.".into())],chapters:vec![Chapter{name:"Introduction".into(),seconds:0},Chapter{name:"Exploring the details".into(),seconds:60},Chapter{name:"Practical examples".into(),seconds:180}],related:videos[4..].to_vec(),..Default::default()});
+    state.details=Fetch::Ready(Details{id:videos[0].id.clone(),title:videos[0].title.clone(),channel,subscribers:Some(120_000),views:12500,likes:Some(340),comment_count:Some(12),description:vec![Span::Text("A demo description with chapters, content and video information. All data in this window is synthetic.".into())],chapters:vec![Chapter{name:"Introduction".into(),seconds:0},Chapter{name:"Exploring the details".into(),seconds:60},Chapter{name:"Practical examples".into(),seconds:180}],related:videos[4..].to_vec(),..Default::default()});
     state.extras = Fetch::Ready(youtfast_youtube::extras::Extras {
         preview: None,
         language: "English".into(),
@@ -183,7 +184,27 @@ pub(crate) fn fixture(page: &str) -> State {
             })
             .collect()),
     });
-    state.comments = Fetch::Ready(Vec::new());
+    state.comments = Fetch::Ready(
+        (0..12)
+            .map(|i| CommentRow {
+                id: format!("comment{i}"),
+                author: Some(format!("@viewer{i}")),
+                author_id: None,
+                author_avatar: None,
+                text: vec![Span::Text(
+                    "A sample comment, long enough for a second line in a narrow column.".into(),
+                )],
+                image: None,
+                published: "3 days ago".into(),
+                likes: Some(12 + i),
+                replies: i % 3,
+                replies_token: None,
+                pinned: i == 0,
+                by_owner: false,
+                hearted: false,
+            })
+            .collect(),
+    );
     state.mini_closed = true;
     state.view = match page {
         "watch" | "transcript" | "shorts" | "fullscreen" | "theater" | "cast"
@@ -300,7 +321,12 @@ struct Demo {
     hover_first: bool,
 }
 impl eframe::App for Demo {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if self.state.tablet.on {
+            youtfast_app::touch::announce(ctx, input);
+            youtfast_app::touch::let_go(ctx, input);
+            youtfast_app::touch::axis::steer(ctx, input);
+        }
         if self.hover_first {
             // Synthetic input stays inside this demo viewport; the desktop's
             // actual pointer and the production instance are never moved.
@@ -466,7 +492,7 @@ impl eframe::App for Demo {
                         }
                     }
                 }
-                Action::Back => {
+                Action::Back | Action::LeaveWatch => {
                     self.state.view = View::Home;
                     self.state.mini_closed = false;
                 }

@@ -176,7 +176,8 @@ pub(super) fn raw_options(resolution: u32, captions: &[String]) -> String {
     // A finished live stream's chat replay is listed as captions.
     languages.push("-live_chat".to_owned());
     format!(
-        "format-sort=res:{resolution},write-auto-subs=,sub-langs=[{}]",
+        "format-sort=[{}],write-auto-subs=,sub-langs=[{}]",
+        super::formats::sort(resolution),
         languages.join(",")
     )
 }

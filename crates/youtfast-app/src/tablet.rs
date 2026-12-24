@@ -1,0 +1,184 @@
+//! What the tablet adds to the application: the state its views keep, and what happens when the screen locks or the
+//! window goes out of sight.
+
+use std::sync::LazyLock;
+
+use super::{App, Duration, Instant, Mpv, State};
+
+/// How long the window stays hidden before the pictures stop. The overview and a rotation hide it for a moment.
+const HIDDEN_FOR: Duration = Duration::from_secs(2);
+
+/// The list beside or under the video.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    UpNext,
+    Comments,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tablet {
+    /// The tablet interface is drawn. Off only in the tests written for the desktop one.
+    pub on: bool,
+    pub tab: Tab,
+    /// The controls lie over the video. While it plays they go by themselves at `controls_until`.
+    pub controls: bool,
+    /// The speed to go back to when the finger that plays at double speed lifts.
+    pub fast: Option<f64>,
+    /// The pages that do not fit in the bottom bar are listed.
+    pub more: bool,
+    pub locked: bool,
+}
+
+impl Tablet {
+    pub fn on() -> Self {
+        Self {
+            on: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// What a tick changes, apart from the player so that it can be tested.
+#[derive(Debug, PartialEq, Eq)]
+struct Tick {
+    pause: bool,
+    unseen: bool,
+    awake: bool,
+}
+
+/// `was_locked` is the lock at the last tick, `picture` whether the open file has or would have one.
+fn tick(was_locked: bool, locked: bool, hidden: bool, playing: bool, picture: bool) -> Tick {
+    // A locked screen pauses a video, as a phone does. Sound alone goes on. What the lock screen's own play button
+    // starts afterwards plays on, without pictures.
+    let pause = locked && !was_locked && playing && picture;
+    let seen = !locked && !hidden;
+    Tick {
+        pause,
+        unseen: !seen,
+        awake: seen && playing && picture,
+    }
+}
+
+impl App {
+    pub(super) fn tablet_tick(&mut self, ctx: &egui::Context) {
+        if !self.state.tablet.on {
+            return;
+        }
+        let out_of_sight = ctx.input(|input| input.viewport().visible() == Some(false));
+        let now = Instant::now();
+        let hidden = if out_of_sight {
+            let since = *self.hidden_since.get_or_insert(now);
+            let waited = now.duration_since(since);
+            if waited < HIDDEN_FOR {
+                ctx.request_repaint_after(HIDDEN_FOR - waited);
+            }
+            waited >= HIDDEN_FOR
+        } else {
+            self.hidden_since = None;
+            false
+        };
+        self.print_stats(now);
+        let locked = self.session.locked();
+        let (playing, picture) = playing(&self.state, self.player.as_ref());
+        let tick = tick(self.state.tablet.locked, locked, hidden, playing, picture);
+        self.state.tablet.locked = locked;
+        if tick.pause {
+            self.with_player(|player| player.set_paused(true));
+        }
+        if let Some(player) = &mut self.player
+            && player.unseen() != tick.unseen
+        {
+            if let Err(error) = player.set_unseen(tick.unseen) {
+                log::warn!("mpv: {error}");
+            }
+            if !tick.unseen {
+                self.resume_loaded_picture();
+            }
+        }
+        self.session.keep_awake(tick.awake);
+        // The interface that ends a hold is not drawn now.
+        if (locked || out_of_sight)
+            && let Some(speed) = self.state.tablet.fast.take()
+        {
+            self.set_temporary_speed(speed);
+        }
+    }
+}
+
+impl App {
+    /// With `YOUTFAST_STATS=5`, a line about the video every five seconds, for `youtfast-measure` and the tests.
+    fn print_stats(&mut self, now: Instant) {
+        static EVERY: LazyLock<Option<Duration>> = LazyLock::new(|| {
+            let seconds = std::env::var("YOUTFAST_STATS").ok()?.parse().ok()?;
+            Duration::try_from_secs_f64(seconds).ok()
+        });
+        if let Some(every) = *EVERY
+            && self.stats_at.is_none_or(|at| now.duration_since(at) >= every)
+            && let Some(player) = &self.player
+        {
+            self.stats_at = Some(now);
+            eprintln!("youtfast-stats {}", player.stats());
+        }
+    }
+}
+
+/// Whether something plays, and whether with pictures.
+fn playing(state: &State, player: Option<&Mpv>) -> (bool, bool) {
+    let playing = player.is_some_and(|player| {
+        let status = player.status();
+        !status.idle && !status.paused
+    });
+    (playing && state.watching.is_some(), !state.audio_only)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locking_pauses_a_video_but_not_sound_alone() {
+        let video = tick(false, true, false, true, true);
+        assert_eq!(
+            video,
+            Tick {
+                pause: true,
+                unseen: true,
+                awake: false
+            }
+        );
+        let sound = tick(false, true, false, true, false);
+        assert_eq!(
+            sound,
+            Tick {
+                pause: false,
+                unseen: true,
+                awake: false
+            }
+        );
+    }
+
+    #[test]
+    fn play_on_the_lock_screen_goes_on_without_pictures() {
+        assert_eq!(
+            tick(true, true, false, true, true),
+            Tick {
+                pause: false,
+                unseen: true,
+                awake: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_screen_stays_on_only_for_a_video_that_plays_in_sight() {
+        assert!(tick(false, false, false, true, true).awake);
+        assert!(!tick(false, false, false, false, true).awake, "paused");
+        assert!(!tick(false, false, false, true, false).awake, "sound alone");
+        assert!(!tick(false, false, true, true, true).awake, "hidden");
+        assert!(
+            tick(false, false, true, true, true).unseen,
+            "a hidden window needs no pictures"
+        );
+    }
+}

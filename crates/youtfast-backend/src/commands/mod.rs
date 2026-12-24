@@ -175,6 +175,11 @@ pub(super) async fn handle(command: Command, context: Context) {
                 .unwrap_or_default();
             context.send(Event::BrowserProfiles { browsers, profiles });
         }
+        // This build does not update itself.
+        Command::CheckForUpdates { .. }
+        | Command::SetUpdateSchedule(_)
+        | Command::InstallUpdate { .. }
+            if !youtfast_desktop::updater::ENABLED => {}
         Command::CheckForUpdates { manual } => desktop::check_for_updates(&context, manual).await,
         Command::SetUpdateSchedule(enabled) => {
             desktop::set_update_schedule(&context, enabled).await

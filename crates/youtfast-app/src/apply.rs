@@ -64,6 +64,7 @@ impl App {
             Action::SetCaptionScale(scale) => self.set_caption_scale(scale),
             Action::SetCaptionBackground(on) => self.set_caption_background(on),
             Action::ToggleMiniPlayer => self.toggle_mini_player(ctx),
+            Action::SetSmooth(on) => self.set_smooth(on),
             Action::SetScrollMiniplayer(on) => {
                 self.state.settings.scroll_miniplayer = on;
                 self.save_settings();
@@ -357,6 +358,8 @@ impl App {
             }
             Action::ClosePip => self.close_pip(ctx, true),
             Action::ReturnFromPip => self.return_from_pip(ctx),
+            Action::CheckForUpdates | Action::InstallUpdate
+                if !youtfast_desktop::updater::ENABLED => {}
             Action::CheckForUpdates => self.check_for_updates(),
             Action::InstallUpdate => self.install_update(ctx),
             Action::RestartToUpdate => {

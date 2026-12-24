@@ -93,7 +93,7 @@ pub(crate) fn overlay_keys(
 }
 
 /// "Skip intro" while a segment the user skips by hand plays; also shown
-/// for one skipped at once that the user went back into.
+/// for one skipped at once that the user went back into. Returns where it is.
 pub(super) fn skip_button(
     ui: &mut Ui,
     rect: Rect,
@@ -102,17 +102,16 @@ pub(super) fn skip_button(
     status: &Status,
     shown: bool,
     actions: &mut Vec<Action>,
-) {
+) -> Option<Rect> {
     let locale: Locale = state.settings.language;
-    let Some(segment) = skippable(state, status) else {
-        return;
-    };
+    let segment = skippable(state, status)?;
     let label = tr(locale, segment.label());
     let text = trf(locale, "Skip {segment}", &[("segment", label.as_ref())]);
     let galley = ui
         .painter()
         .layout_no_wrap(text, theme::semibold(14.0), Color32::WHITE);
     let size = galley.size() + vec2(28.0, 16.0);
+    let size = vec2(size.x, crate::tablet::target(ui.ctx(), size.y));
     let bottom = if shown {
         strip.top() - 12.0
     } else {
@@ -134,11 +133,15 @@ pub(super) fn skip_button(
         Stroke::new(1.0, Color32::from_white_alpha(90)),
         egui::StrokeKind::Inside,
     );
-    ui.painter()
-        .galley(button.min + vec2(14.0, 8.0), galley, Color32::WHITE);
+    ui.painter().galley(
+        button.center() - galley.size() / 2.0,
+        galley,
+        Color32::WHITE,
+    );
     if response.clicked() {
         actions.push(Action::SkipSegment);
     }
+    Some(button)
 }
 
 /// The end of the video: the next one, a countdown, Cancel and Play now.
@@ -195,7 +198,7 @@ pub(super) fn countdown(ui: &mut Ui, rect: Rect, state: &State, actions: &mut Ve
         let cancel =
             egui::Button::new(RichText::new(tr(locale, "Cancel")).font(theme::medium(14.0)))
                 .fill(Color32::from_white_alpha(40))
-                .min_size(vec2(110.0, 36.0))
+                .min_size(vec2(110.0, crate::tablet::target(ui.ctx(), 36.0)))
                 .corner_radius(CornerRadius::same(18));
         if ui.add(cancel).clicked() {
             actions.push(Action::CancelAutoplay);
@@ -207,7 +210,7 @@ pub(super) fn countdown(ui: &mut Ui, rect: Rect, state: &State, actions: &mut Ve
                 .color(Color32::BLACK),
         )
         .fill(Color32::WHITE)
-        .min_size(vec2(110.0, 36.0))
+        .min_size(vec2(110.0, crate::tablet::target(ui.ctx(), 36.0)))
         .corner_radius(CornerRadius::same(18));
         if ui.add(play).clicked() {
             actions.push(Action::PlayNext);

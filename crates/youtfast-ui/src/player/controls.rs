@@ -504,7 +504,7 @@ fn time_label(
 }
 
 /// The chapter `seconds` falls in: the last one started by then.
-fn chapter_at(state: &State, seconds: f64) -> Option<&str> {
+pub(super) fn chapter_at(state: &State, seconds: f64) -> Option<&str> {
     let details = state.details.ready()?;
     details
         .chapters
@@ -575,7 +575,9 @@ pub(super) fn seek_bar(
     };
     if duration > 0.0 {
         let pointer = response.interact_pointer_pos().map(at_pointer);
-        if response.drag_stopped() || response.clicked() {
+        if response.drag_stopped() && youtfast_app::touch::cancelled(ui.ctx()) {
+            state.seek_preview = None;
+        } else if response.drag_stopped() || response.clicked() {
             if let Some(seconds) = pointer.or(state.seek_preview) {
                 actions.push(Action::SeekTo {
                     seconds,
@@ -586,9 +588,11 @@ pub(super) fn seek_bar(
         } else if response.dragged()
             && let Some(seconds) = pointer
         {
-            if state
-                .seek_preview
-                .is_none_or(|shown| (shown - seconds).abs() >= 0.5)
+            // On the tablet the picture above the finger is enough: each step would fetch and decode anew.
+            if !crate::tablet::on(ui.ctx())
+                && state
+                    .seek_preview
+                    .is_none_or(|shown| (shown - seconds).abs() >= 0.5)
             {
                 actions.push(Action::SeekTo {
                     seconds,
@@ -603,6 +607,11 @@ pub(super) fn seek_bar(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let active_t = ui.ctx().animate_bool(response.id.with("active"), active);
+    let active_t = if crate::tablet::on(ui.ctx()) {
+        active_t.max(0.7)
+    } else {
+        active_t
+    };
     let thickness = 3.0 + 2.5 * active_t;
     let radius = CornerRadius::same((thickness / 2.0).ceil() as u8);
     let track = Rect::from_center_size(rect.center(), vec2(rect.width(), thickness));

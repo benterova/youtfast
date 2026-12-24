@@ -52,7 +52,7 @@ env_logger = "0.11"
 # The whole UI, as in Spotifast and ZapFast. glow, not wgpu: the video is
 # drawn by libmpv's OpenGL renderer into a texture egui_glow blits on screen.
 # `links` lets the native integration open browser URLs emitted by the UI.
-eframe = { version = "0.36", default-features = false, features = ["accesskit", "glow", "default_fonts", "links", "wayland", "x11", "persistence"] }
+eframe = { version = "0.36", default-features = false, features = ["accesskit", "glow", "default_fonts", "links", "wayland", "persistence"] }
 egui = "0.36"
 # Backend supplies bytes, including disk hits; egui only needs decoders.
 egui_extras = { version = "0.36", default-features = false, features = ["image"] }
@@ -111,6 +111,8 @@ url = "2"
 # Desktop notifications for new uploads (zbus for the D-Bus, no glib).
 # Desktop notifications for new uploads; "z" is zbus for the D-Bus.
 notify-rust = { version = "4", default-features = false, features = ["z"] }
+# The screen lock and the idle lock; already in the tree through notify-rust.
+zbus = { version = "5", default-features = false, features = ["blocking-api", "tokio"] }
 # Native file selection (desktop portal on Linux) for Takeout and cookies.txt.
 rfd = "0.18.0"
 # The signed-in session's cookies live in the platform credential store,

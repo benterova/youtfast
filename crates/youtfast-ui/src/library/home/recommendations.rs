@@ -62,48 +62,48 @@ pub(super) fn for_you(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             if !videos.is_empty() {
                 results::selection_bar(ui, state, actions);
             }
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .show(ui, |ui| {
-                    if videos.is_empty() {
-                        results::nothing(
-                            ui,
-                            state,
-                            tr(locale, "No video matches this filter").as_ref(),
-                        );
-                    }
-                    let gap = 16.0;
-                    let (columns, width) =
-                        widgets::grid_columns(ui.available_width(), CARD_WIDTH, gap, 5);
-                    results::grid(ui, state, columns, Vec::new());
-                    results::virtual_rows(
+            let id = ui.make_persistent_id(egui::IdSalt::new("feed"));
+            let area = egui::ScrollArea::vertical()
+                .id_salt("feed")
+                .auto_shrink(false);
+            youtfast_app::touch::axis::show(ui, id, egui::Vec2b::new(false, true), area, |ui| {
+                if videos.is_empty() {
+                    results::nothing(
                         ui,
-                        widgets::video_card_height(ui, width) + gap,
-                        videos.len().div_ceil(columns),
-                        state.cursor_moved.then_some(state.cursor / columns),
-                        |ui, row| {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for index in row * columns..((row + 1) * columns).min(videos.len())
-                                {
-                                    feed_card(ui, state, &videos, index, width, actions);
-                                }
-                            });
-                            ui.add_space(gap);
-                        },
+                        state,
+                        tr(locale, "No video matches this filter").as_ref(),
                     );
-                    if state.for_you_more.is_some()
-                        || !matches!(state.for_you_more_state, Fetch::Idle)
-                    {
-                        widgets::more_row(
-                            ui,
-                            state,
-                            &state.for_you_more_state,
-                            state.for_you_more.is_some(),
-                            actions,
-                        );
-                    }
-                });
+                }
+                let gap = 16.0;
+                let (columns, width) =
+                    widgets::grid_columns(ui.available_width(), CARD_WIDTH, gap, 5);
+                results::grid(ui, state, columns, Vec::new());
+                results::virtual_rows(
+                    ui,
+                    widgets::video_card_height(ui, width) + gap,
+                    videos.len().div_ceil(columns),
+                    state.cursor_moved.then_some(state.cursor / columns),
+                    |ui, row| {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for index in row * columns..((row + 1) * columns).min(videos.len()) {
+                                feed_card(ui, state, &videos, index, width, actions);
+                            }
+                        });
+                        ui.add_space(gap);
+                    },
+                );
+                if state.for_you_more.is_some() || !matches!(state.for_you_more_state, Fetch::Idle)
+                {
+                    widgets::more_row(
+                        ui,
+                        state,
+                        &state.for_you_more_state,
+                        state.for_you_more.is_some(),
+                        actions,
+                    );
+                }
+            });
         }
     }
 }

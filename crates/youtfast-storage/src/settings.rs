@@ -82,6 +82,9 @@ pub struct Settings {
     /// The most a video may stream at.
     #[serde(default)]
     pub quality: Quality,
+    /// Ask for up to 60 frames a second; off keeps to 30.
+    #[serde(default = "on")]
+    pub smooth: bool,
     /// mpv's volume, 0 to 100.
     #[serde(default = "default_volume")]
     pub volume: f64,
@@ -203,6 +206,7 @@ impl Default for Settings {
             history_sync: HistorySync::default(),
             playback_buffer: PlaybackBuffer::default(),
             quality: Quality::default(),
+            smooth: on(),
             volume: default_volume(),
             playback_speed: default_playback_speed(),
             channel_speeds: Vec::new(),

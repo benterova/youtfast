@@ -10,6 +10,14 @@ impl eframe::App for App {
         self.state.palette.window.to_normalized_gamma_f32()
     }
 
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if self.state.tablet.on {
+            crate::touch::announce(ctx, input);
+            crate::touch::let_go(ctx, input);
+            crate::touch::axis::steer(ctx, input);
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.fonts.as_ref().is_some_and(|fonts| fonts.poll(ctx)) {
             self.fonts = None;
@@ -81,6 +89,7 @@ impl eframe::App for App {
             self.state.selection.clear();
         }
         self.playback_tick(ctx);
+        self.tablet_tick(ctx);
         self.prefetch_playlist();
         self.suggest_tick(ctx);
         self.device_sync_tick();

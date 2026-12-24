@@ -25,7 +25,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, hint: &str) -> Response {
 /// Like [`icon_button`], but computes the tooltip/accessible label lazily only
 /// when hovered or queried by accessibility, avoiding per-frame formatting.
 pub fn icon_button_lazy(ui: &mut Ui, icon: Icon, size: f32, hint: impl Fn() -> String) -> Response {
-    let edge = (size + 12.0).max(32.0);
+    let edge = crate::tablet::target(ui.ctx(), (size + 12.0).max(32.0));
     let (rect, response) = ui.allocate_exact_size(vec2(edge, edge), Sense::click());
     response.widget_info(|| {
         let label = hint();
@@ -102,7 +102,11 @@ pub fn icon_text_button(
         0.0
     };
     let icon_width = if icon.is_some() { icon_size } else { 0.0 };
-    let height = 34.0;
+    let height = if crate::tablet::on(ui.ctx()) {
+        44.0
+    } else {
+        34.0
+    };
     let padding = if label.is_empty() { 8.0 } else { 14.0 };
     let width = (icon_width + gap + galley.size().x + 2.0 * padding).max(height);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
@@ -237,7 +241,11 @@ pub fn nav_item(
     selected: bool,
     collapsed: bool,
 ) -> Response {
-    let height = 40.0;
+    let height = if crate::tablet::on(ui.ctx()) {
+        56.0
+    } else {
+        40.0
+    };
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| {
@@ -341,7 +349,11 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str, on: bool) -> Response {
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), theme::medium(14.0), text_color);
-    let height = 32.0;
+    let height = if crate::tablet::on(ui.ctx()) {
+        44.0
+    } else {
+        32.0
+    };
     let size = vec2(galley.size().x + 28.0, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
@@ -403,7 +415,11 @@ pub fn toggle_chip(ui: &mut Ui, palette: &Palette, label: &str, on: bool) -> Res
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), theme::medium(13.5), text_color);
-    let height = 32.0;
+    let height = if crate::tablet::on(ui.ctx()) {
+        44.0
+    } else {
+        32.0
+    };
     let dot_space = 13.0;
     let size = vec2(galley.size().x + 26.0 + dot_space, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -498,7 +514,11 @@ fn segmented_control_inner(
     }
     let spec = style_spec(ui);
     let pad = 3.0;
-    let height = 32.0;
+    let height = if crate::tablet::on(ui.ctx()) {
+        44.0
+    } else {
+        32.0
+    };
     let seg_height = height - 2.0 * pad;
     let selected = selected.min(labels.len() - 1);
     let mut content_width = 0.0;

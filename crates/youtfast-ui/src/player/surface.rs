@@ -61,7 +61,7 @@ pub(super) fn video_context_menu(
 
 /// The picture, or the error over black, and the spinner while it opens or
 /// waits for the network.
-pub(super) fn picture(
+pub(crate) fn picture(
     ui: &mut Ui,
     rect: Rect,
     state: &State,

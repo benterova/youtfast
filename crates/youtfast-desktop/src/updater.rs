@@ -29,6 +29,10 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 use youtfast_i18n::{Locale, format as trf, gettext as tr};
 
+/// This build is installed and updated with the tablet's other programs. The updater would put the desktop version in
+/// its place, so it never asks for a release or installs one.
+pub const ENABLED: bool = false;
+
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES_URL: &str = "https://github.com/bcosta19/youtfast/releases";
 

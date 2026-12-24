@@ -28,6 +28,7 @@ mod results;
 mod settings;
 mod shortcuts;
 mod sidebar;
+mod tablet;
 mod toast;
 mod topbar;
 mod video_tabs;
@@ -65,12 +66,44 @@ pub fn frame(
     surface: Option<&VideoSurface>,
     actions: &mut Vec<Action>,
 ) {
-    show(ui, state, status, surface, actions);
+    if state.tablet.on {
+        show_tablet(ui, state, status, surface, actions);
+    } else {
+        show(ui, state, status, surface, actions);
+    }
     palette::restore_focus(ui.ctx(), state);
     keys::remember_editor(ui.ctx());
     ui.ctx()
         .data_mut(|d| d.remove::<bool>(egui::Id::new("focus-filter")));
     release_speed_hold(ui.ctx(), state, actions);
+}
+
+/// The tablet's frame: its own pages, and the desktop's dialogs over them.
+fn show_tablet(
+    ui: &mut egui::Ui,
+    state: &mut State,
+    status: Option<&Status>,
+    surface: Option<&VideoSurface>,
+    actions: &mut Vec<Action>,
+) {
+    state.scrolling.apply(ui.ctx());
+    if !state.cast.open {
+        keys::handle(ui.ctx(), state, status, actions);
+    }
+    let palette_keys = palette::take_keys(ui.ctx(), state);
+    if let Some(group) = state.settings_group.take() {
+        settings::jump_to(ui.ctx(), group);
+    }
+    tablet::show(ui, state, status, surface, actions);
+    notice_toast(ui.ctx(), state, actions);
+    if state.keys_open {
+        keys_overlay(ui.ctx(), state);
+    }
+    if state.palette_open {
+        palette::show(ui.ctx(), state, status, palette_keys, actions);
+    }
+    cast::show(ui.ctx(), state, actions);
+    downloads::modals(ui.ctx(), state, actions);
 }
 
 pub fn show(
@@ -114,26 +147,7 @@ pub fn show(
             );
             ui.ctx().request_discard("key scroll");
         }
-        match state.view {
-            View::Home => library::home(ui, state, actions),
-            View::Results => results::show(ui, state, actions),
-            View::Watch => watch::show(ui, state, status, surface, actions),
-            View::Subscriptions => library::subscriptions(ui, state, actions),
-            View::History => library::history(ui, state, actions),
-            View::WatchLater => library::watch_later(ui, state, actions),
-            View::Downloads => downloads::show(ui, state, actions),
-            View::Liked => library::liked(ui, state, actions),
-            View::Playlists => library::playlists(ui, state, actions),
-            View::Playlist => library::page(ui, state, actions),
-            View::Notifications => notifications::show(ui, state, actions),
-            View::Channel => {
-                if let Some(youtfast_app::Page::Channel(channel)) = &state.page {
-                    channel::show(ui, state, channel, actions);
-                }
-            }
-            View::Account => account::show(ui, state, actions),
-            View::Settings => settings::show(ui, state, actions),
-        }
+        page(ui, state, status, surface, actions);
     });
     // The video goes on in the corner while other pages show.
     if state.view != View::Watch && !state.mini_closed && !state.pip_open {
@@ -151,6 +165,36 @@ pub fn show(
     }
     cast::show(ui.ctx(), state, actions);
     downloads::modals(ui.ctx(), state, actions);
+}
+
+/// The page of the open view.
+fn page(
+    ui: &mut egui::Ui,
+    state: &mut State,
+    status: Option<&Status>,
+    surface: Option<&VideoSurface>,
+    actions: &mut Vec<Action>,
+) {
+    match state.view {
+        View::Home => library::home(ui, state, actions),
+        View::Results => results::show(ui, state, actions),
+        View::Watch => watch::show(ui, state, status, surface, actions),
+        View::Subscriptions => library::subscriptions(ui, state, actions),
+        View::History => library::history(ui, state, actions),
+        View::WatchLater => library::watch_later(ui, state, actions),
+        View::Downloads => downloads::show(ui, state, actions),
+        View::Liked => library::liked(ui, state, actions),
+        View::Playlists => library::playlists(ui, state, actions),
+        View::Playlist => library::page(ui, state, actions),
+        View::Notifications => notifications::show(ui, state, actions),
+        View::Channel => {
+            if let Some(youtfast_app::Page::Channel(channel)) = &state.page {
+                channel::show(ui, state, channel, actions);
+            }
+        }
+        View::Account => account::show(ui, state, actions),
+        View::Settings => settings::show(ui, state, actions),
+    }
 }
 
 #[cfg(test)]

@@ -44,6 +44,7 @@ pub use state::{
     AccountState, Page, PlayerMenu, PlaylistAdvance, RECENT_SEARCHES_LIMIT, State, SyncStatus,
     apply_sidebar_action, sidebar_uses_automatic_rail,
 };
+pub use tablet::{Tab, Tablet};
 pub use watch::failure_message;
 pub use youtfast_backend::YouTubeRequestStatus;
 
@@ -157,6 +158,11 @@ pub struct App {
     remote: RemoteQueue,
     /// The desktop's media controls.
     media: now_playing::MediaControls,
+    /// The login session: the screen lock and keeping the screen on.
+    session: youtfast_desktop::session::Session,
+    /// Since when the window has been out of sight.
+    hidden_since: Option<Instant>,
+    stats_at: Option<Instant>,
     /// The installed fonts for other scripts, until they are in.
     fonts: Option<theme::SystemFonts>,
     /// Held so the instance lock and channel outlive the app; the app
@@ -199,9 +205,11 @@ mod snapshots;
 mod state;
 #[cfg(test)]
 mod subscription_state_tests;
+mod tablet;
 #[cfg(test)]
 mod test_support;
 mod themes;
+pub mod touch;
 mod video_actions;
 mod watch;
 #[cfg(test)]
