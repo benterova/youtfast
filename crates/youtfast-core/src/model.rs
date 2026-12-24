@@ -90,8 +90,15 @@ impl Video {
         if self.title.is_empty() {
             self.title.clone_from(&other.title);
         }
-        self.channel = self.channel.take().or_else(|| other.channel.clone());
-        self.channel_id = self.channel_id.take().or_else(|| other.channel_id.clone());
+        // An empty name or id, as older versions stored (`YT-12`), is an unknown one.
+        let known = |field: &mut Option<String>, other: &Option<String>| {
+            *field = field
+                .take()
+                .filter(|text| !text.is_empty())
+                .or_else(|| other.clone());
+        };
+        known(&mut self.channel, &other.channel);
+        known(&mut self.channel_id, &other.channel_id);
         self.channel_avatar = self
             .channel_avatar
             .take()

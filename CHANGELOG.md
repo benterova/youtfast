@@ -8,6 +8,10 @@ are the distribution record.
 
 ## [Unreleased]
 
+### Fixed
+
+- Videos published by several channels together show their channel again.
+
 ## [0.14.0] - 2026-12-17
 
 ### Added
