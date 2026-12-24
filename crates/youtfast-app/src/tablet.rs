@@ -84,6 +84,7 @@ impl App {
             false
         };
         self.print_stats(now);
+        self.notice_tick(ctx, now);
         let locked = self.session.locked();
         let (playing, picture) = playing(&self.state, self.player.as_ref());
         let tick = tick(self.state.tablet.locked, locked, hidden, playing, picture);
@@ -128,6 +129,45 @@ impl App {
         {
             self.set_temporary_speed(speed);
         }
+    }
+}
+
+impl App {
+    /// A notice goes by itself, as on a phone. One that asks for something stays.
+    fn notice_tick(&mut self, ctx: &egui::Context, now: Instant) {
+        let Some(notice) = &self.state.notice else {
+            self.notice_since = None;
+            return;
+        };
+        let Some(shown) = notice_time(notice) else {
+            return;
+        };
+        let since = match &self.notice_since {
+            Some((seen, since)) if seen == notice => *since,
+            _ => {
+                self.notice_since = Some((notice.clone(), now));
+                now
+            }
+        };
+        let gone = now.duration_since(since);
+        if gone >= shown {
+            self.state.notice = None;
+            self.notice_since = None;
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(shown - gone);
+        }
+    }
+}
+
+/// How long a notice stays; `None`: until it is closed.
+fn notice_time(notice: &str) -> Option<Duration> {
+    if notice.contains("version") || notice.contains("Update") {
+        None
+    } else if notice.starts_with("Could not") {
+        Some(Duration::from_secs(8))
+    } else {
+        Some(Duration::from_secs(3))
     }
 }
 
@@ -216,5 +256,13 @@ mod tests {
             tick(false, false, true, true, true).unseen,
             "a hidden window needs no pictures"
         );
+    }
+
+    #[test]
+    fn a_notice_goes_by_itself_unless_it_asks_for_something() {
+        assert_eq!(notice_time("Link copied"), Some(Duration::from_secs(3)));
+        assert_eq!(notice_time("Could not save"), Some(Duration::from_secs(8)));
+        assert_eq!(notice_time("A new version of YouTFast is available."), None);
+        assert_eq!(notice_time("Update installed. Restart YouTFast to use the new version."), None);
     }
 }
