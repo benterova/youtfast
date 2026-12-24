@@ -67,6 +67,11 @@ impl App {
         }
         let out_of_sight = ctx.input(|input| input.viewport().visible() == Some(false));
         let now = Instant::now();
+        // Only a window in sight is touched. Whatever was said about it before, its pictures are wanted.
+        if ctx.input(|input| input.events.iter().any(is_touch)) {
+            self.session.touched();
+            self.hidden_since = None;
+        }
         let hidden = if out_of_sight {
             let since = *self.hidden_since.get_or_insert(now);
             let waited = now.duration_since(since);
@@ -141,6 +146,17 @@ impl App {
             eprintln!("youtfast-stats {}", player.stats());
         }
     }
+}
+
+fn is_touch(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::PointerButton { pressed: true, .. }
+            | egui::Event::Touch {
+                phase: egui::TouchPhase::Start,
+                ..
+            }
+    )
 }
 
 /// Whether something plays, and whether with pictures.

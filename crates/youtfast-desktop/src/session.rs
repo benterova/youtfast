@@ -3,6 +3,9 @@
 //! Both run on threads of their own, so a slow bus never holds a frame. Without logind (a test, another system) the
 //! screen counts as unlocked and nothing else changes.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -23,14 +26,23 @@ pub struct Session {
 
 impl Session {
     /// `wake` is called when the screen locks or unlocks.
-    pub fn start(wake: impl Fn() + Send + 'static) -> Self {
+    pub fn start(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let locked = Arc::new(AtomicBool::new(false));
-        let seen = locked.clone();
+        let wake = Arc::new(wake);
+        let (seen, waker) = (locked.clone(), wake.clone());
         spawn("session lock", move || {
-            if let Err(error) = watch(&seen, &wake) {
+            if let Err(error) = watch(&seen, &*waker) {
                 log::info!("the screen lock is not watched: {error}");
             }
         });
+        if let Some(folder) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
+            let seen = locked.clone();
+            spawn("lock marker", move || {
+                if let Err(error) = watch_marker(&folder, &seen, &*wake) {
+                    log::info!("the lock screen's marker is not watched: {error}");
+                }
+            });
+        }
         let (awake, asked) = channel();
         spawn("keep awake", move || keep_awake(&asked));
         Self {
@@ -42,6 +54,11 @@ impl Session {
 
     pub fn locked(&self) -> bool {
         self.locked.load(Ordering::Relaxed)
+    }
+
+    /// The user touched the window, so no lock screen covers it, whatever was announced.
+    pub fn touched(&self) {
+        self.locked.store(false, Ordering::Relaxed);
     }
 
     /// Keeps the screen on from now on, or no longer.
@@ -88,6 +105,50 @@ fn watch(locked: &AtomicBool, wake: &impl Fn()) -> zbus::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Follows the file COSMIC's lock screen keeps while it is up. After the passcode it removes the file and opens the
+/// desktop but asks logind for nothing, so no `Unlock` signal comes: only this tells that the screen is free again.
+fn watch_marker(folder: &Path, locked: &AtomicBool, wake: &impl Fn()) -> std::io::Result<()> {
+    use rustix::fs::inotify;
+    let events = inotify::init(inotify::CreateFlags::CLOEXEC)?;
+    inotify::add_watch(
+        &events,
+        folder,
+        inotify::WatchFlags::CREATE | inotify::WatchFlags::DELETE,
+    )?;
+    let set = |now: bool| {
+        if locked.swap(now, Ordering::Relaxed) != now {
+            wake();
+        }
+    };
+    if has_marker(folder) {
+        set(true);
+    }
+    let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
+    let mut reader = inotify::Reader::new(events, &mut buffer);
+    loop {
+        let event = reader.next()?;
+        let name = event.file_name().map(|name| name.to_bytes());
+        if name.is_some_and(is_marker)
+            || event.events().contains(inotify::ReadFlags::QUEUE_OVERFLOW)
+        {
+            set(has_marker(folder));
+        }
+    }
+}
+
+fn has_marker(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|files| {
+        files
+            .flatten()
+            .any(|file| is_marker(OsStr::as_bytes(&file.file_name())))
+    })
+}
+
+/// `cosmic-greeter-<session>.lock`
+fn is_marker(name: &[u8]) -> bool {
+    name.starts_with(b"cosmic-greeter-") && name.ends_with(b".lock")
 }
 
 /// What a signal of the session says about the lock.
@@ -160,5 +221,39 @@ mod tests {
         assert_eq!(lock_change(Some("Unlock")), Some(false));
         assert_eq!(lock_change(Some("PauseDevice")), None);
         assert_eq!(lock_change(None), None);
+    }
+    #[test]
+    fn the_lock_screens_marker_says_when_the_passcode_opened_the_desktop() {
+        let folder = std::env::temp_dir().join(format!("youtfast-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let locked = Arc::new(AtomicBool::new(false));
+        let (seen, watched) = (locked.clone(), folder.clone());
+        let (woken, wakes) = channel();
+        spawn("marker test", move || {
+            let _ = watch_marker(&watched, &seen, &|| woken.send(()).unwrap());
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let wait = || wakes.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let marker = folder.join("cosmic-greeter-1.lock");
+        std::fs::write(folder.join("wayland-1.lock"), "").unwrap();
+        std::fs::write(&marker, "").unwrap();
+        wait();
+        assert!(locked.load(Ordering::Relaxed));
+        std::fs::remove_file(&marker).unwrap();
+        wait();
+        assert!(!locked.load(Ordering::Relaxed));
+        assert!(wakes.try_recv().is_err(), "other files do not count");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_touch_proves_the_screen_is_free() {
+        let session = Session {
+            locked: Arc::new(AtomicBool::new(true)),
+            awake: channel().0,
+            asked: false,
+        };
+        session.touched();
+        assert!(!session.locked());
     }
 }
