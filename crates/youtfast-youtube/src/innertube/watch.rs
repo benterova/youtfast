@@ -13,6 +13,13 @@ use super::items::{
 };
 use youtfast_core::model::{Channel, Chapter, CommentRow, Details, Span};
 
+/// The first channel of a video that several channels published together (`YT-12`). Such an owner has no name or link
+/// of its own: it opens a list of the channels, the one that uploaded the video first.
+fn first_collaborator(owner: &Value) -> Option<&Value> {
+    owner
+        .at("/navigationEndpoint/showDialogCommand/panelLoadingStrategy/inlineContent/dialogViewModel/customContent/listViewModel/listItems/0/listItemViewModel")
+}
+
 /// The width a comment's avatar is fetched at: it is drawn about 36 px
 /// square, and a page shows dozens.
 pub const COMMENT_AVATAR: u32 = 64;
@@ -117,6 +124,7 @@ pub fn parse_details(page: &Value, id: &str) -> Details {
     });
 
     let owner = secondary.and_then(|s| s.at("/owner/videoOwnerRenderer"));
+    let first = owner.and_then(first_collaborator);
 
     let title = primary
         .and_then(|p| text(p.get("title")))
@@ -128,13 +136,31 @@ pub fn parse_details(page: &Value, id: &str) -> Details {
                 .or_else(|| o.at("/title/runs/0/navigationEndpoint/browseEndpoint/browseId"))
                 .and_then(Value::as_str)
         })
+        .or_else(|| {
+            find(first?, &|v| {
+                v.at("/browseEndpoint/browseId")
+                    .and_then(Value::as_str)
+                    .filter(|id| id.starts_with("UC"))
+            })
+        })
         .unwrap_or_default()
         .to_owned();
-    let channel_name = owner.and_then(|o| text(o.get("title"))).unwrap_or_default();
-    let channel_avatar = owner.and_then(|o| widest(o.at("/thumbnail/thumbnails")));
+    let channel_name = owner
+        .and_then(|o| text(o.get("title")))
+        .or_else(|| Some(first?.at("/title/content")?.as_str()?.to_owned()))
+        .unwrap_or_default();
+    let channel_avatar = owner
+        .and_then(|o| widest(o.at("/thumbnail/thumbnails")))
+        .or_else(|| widest(first?.at("/leadingAccessory/avatarViewModel/image/sources")));
     let subscribers = owner
         .and_then(|o| text(o.get("subscriberCountText")))
-        .and_then(|s| parse_count(&s));
+        .or_else(|| {
+            // `@handle • 1.68M subscribers`, each part between marks for the writing direction.
+            let line = first?.at("/subtitle/content")?.as_str()?;
+            let count = line.rsplit_once('•')?.1;
+            Some(count.replace(['\u{200e}', '\u{200f}', '\u{2068}', '\u{2069}'], ""))
+        })
+        .and_then(|s| parse_count(s.trim()));
 
     let view_renderer = primary.and_then(|p| p.at("/viewCount/videoViewCountRenderer"));
     let views = view_renderer
