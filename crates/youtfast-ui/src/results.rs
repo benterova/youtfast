@@ -441,7 +441,8 @@ pub fn virtual_rows(
         );
         let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         rows.skip_ahead_auto_ids(range.start);
-        let id = ui.id();
+        // Lists beside one another, as the days of the history, share the other id.
+        let id = ui.unique_id();
         motion::list(&mut rows, id, total.min, |rows| {
             for index in range {
                 let rect = egui::Rect::from_min_size(

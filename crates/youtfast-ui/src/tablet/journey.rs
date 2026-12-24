@@ -467,13 +467,16 @@ impl Journey {
         } else {
             1.0 - self.full.at
         };
+        // Those are laid out for its new place already.
+        let off = self.slip.0.length().max(self.slip.1.length());
+        let placed = 1.0 - between(off, 10.0, 90.0);
         Look {
             ground: if below { 1.0 } else { between(here, 0.0, 0.7) },
             about: if below { 1.0 } else { between(here, 0.45, 1.0) },
             down: if below { self.window.0.height() } else { 36.0 } * (1.0 - here),
             mini: between(self.part.at, 0.6, 1.0),
             dark: between(self.full.at, 0.0, 0.5),
-            over: between(here, 0.8, 1.0) * between(sized, 0.8, 1.0),
+            over: between(here, 0.8, 1.0) * between(sized, 0.8, 1.0) * placed,
         }
     }
 }

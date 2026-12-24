@@ -114,11 +114,13 @@ pub(crate) fn show(
         PageMotion::forget(&ctx);
         watch_page(ui, state, status, surface, &way, actions);
     } else {
+        // egui does not paint an area in its first frame, in which it measures it.
+        let measured = ctx.memory(|memory| memory.area_rect(mini_key())).is_some();
         let mark = Mark::new(ui);
         pages(ui, state, status, surface, Some(&way), actions);
         remember(&ctx, actions, || mark.copy(&ctx));
         if way.apart {
-            leaving(ui, state, status, surface, &way);
+            leaving(ui, state, status, surface, &way, measured);
         }
     }
     player::settle(&ctx, state, actions);
@@ -249,6 +251,7 @@ fn leaving(
     status: Option<&Status>,
     surface: Option<&VideoSurface>,
     way: &journey::Journey,
+    mini: bool,
 ) {
     let look = way.look();
     let down = vec2(0.0, look.down);
@@ -260,7 +263,7 @@ fn leaving(
         motion::paint(ui.painter(), about, &Change::fade(look.about).moved(down));
     }
     // Otherwise the small player is the video.
-    if way.below() {
+    if way.below() || !mini {
         on_its_way(ui, state, status, surface, way);
     }
 }
@@ -310,8 +313,12 @@ impl PageMotion {
         matches!(view, View::Channel | View::Playlist | View::Results)
     }
 
-    fn turn(&mut self, page: Id, view: View) {
+    fn turn(&mut self, page: Id, view: View, pressed: bool) {
         if page == self.page {
+            // Nothing came of the tap. Its pictures are not kept for longer.
+            if !pressed {
+                self.last = None;
+            }
             return;
         }
         // Another tab or search of the same page is no other page.
@@ -351,12 +358,16 @@ fn turned(
         old: None,
     });
     let another = page != moved.page;
-    moved.turn(page, state.view);
-    let before = actions.len();
+    let (press, pressed) = ctx.input(|input| {
+        let pointer = &input.pointer;
+        (pointer.any_pressed(), pointer.any_down() || pointer.any_released())
+    });
+    moved.turn(page, state.view, pressed);
     let mark = Mark::new(ui);
     contents(ui, state, actions);
     motion::placeholders_leave(ui, another);
-    if actions.len() > before {
+    // What is tapped in the page or in the bars may lead to another one, some of it at once.
+    if !actions.is_empty() || press {
         moved.last = Some(mark.copy(&ctx));
     }
     if moved.fade.moving(true) {
@@ -364,7 +375,9 @@ fn turned(
         let passed = moved.clock.tick(now);
         moved.fade.step(true, passed, motion::PAGE, motion::PAGE);
         let part = motion::ease_out(moved.fade.0);
-        let change = Change::fade(part).moved(moved.from * (1.0 - part)).inside(room);
+        // With nothing to fade out, the new one is not dark at first either.
+        let alpha = if moved.old.is_some() { part } else { 0.4 + 0.6 * part };
+        let change = Change::fade(alpha).moved(moved.from * (1.0 - part)).inside(room);
         mark.change(&ctx, &change);
         // The old one is gone before the new one can be read, so that they never lie over each other.
         if let Some(old) = &moved.old {
@@ -826,7 +839,7 @@ fn mini_leaves(
     if !place.intersects(screen) {
         return;
     }
-    egui::Area::new(Id::new("tablet-mini-leaving"))
+    egui::Area::new(mini_key())
         .order(egui::Order::Middle)
         .fixed_pos(place.min)
         .constrain(false)

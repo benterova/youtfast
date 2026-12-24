@@ -300,10 +300,31 @@ fn rows_of_another_list_and_the_same_video_twice_stay_where_they_are() {
     let (a, b) = (Id::new("a"), Id::new("b"));
     let at = |y: f32| vec2(0.0, y);
     let rows = [(a, at(0.0)), (a, at(100.0)), (b, at(200.0))];
-    assert_eq!(settle(&mut places, rows.into_iter(), 0.0, 800.0), [Vec2::ZERO; 3]);
-    assert_eq!(settle(&mut places, rows.into_iter(), 0.01, 800.0), [Vec2::ZERO; 3]);
-    let far = [(a, at(5000.0))];
-    assert_eq!(settle(&mut places, far.into_iter(), 0.01, 800.0), [Vec2::ZERO]);
+    let still = |places: &[Place]| {
+        let mut places = places.iter();
+        places.all(|place| place.slip == Vec2::ZERO && place.fade.0 == 1.0)
+    };
+    assert!(still(&settle(&mut places, &rows, 0.0, 800.0)));
+    assert!(still(&settle(&mut places, &rows, 0.01, 800.0)));
+    assert!(still(&settle(&mut places, &[(a, at(5000.0))], 0.01, 800.0)));
+    // Scrolled into sight.
+    let more = [(a, at(5000.0)), (b, at(5100.0))];
+    assert!(still(&settle(&mut places, &more, 0.01, 800.0)));
+}
+
+#[test]
+fn a_new_row_fades_in_where_the_others_make_room() {
+    let mut places = HashMap::new();
+    let [a, b, c] = ["a", "b", "c"].map(Id::new);
+    let at = |y: f32| vec2(0.0, y);
+    settle(&mut places, &[(a, at(0.0)), (b, at(100.0))], 0.0, 800.0);
+    let rows = [(a, at(0.0)), (c, at(100.0)), (b, at(200.0))];
+    let first = settle(&mut places, &rows, 0.0, 800.0);
+    assert_eq!((first[1].slip, first[1].fade.0), (Vec2::ZERO, 0.0));
+    assert_eq!((first[2].slip, first[2].fade.0), (at(-100.0), 1.0));
+    let later = settle(&mut places, &rows, 0.08, 800.0);
+    assert!((later[1].fade.0 - 0.5).abs() < 0.01);
+    assert!(later[2].slip.y > -100.0);
 }
 
 #[test]
@@ -378,4 +399,24 @@ fn placeholders_fade_over_what_has_arrived() {
     }
     let (shapes, wanted) = show(3.5, false);
     assert!(color(&shapes, place).is_none() && !wanted);
+}
+
+#[test]
+fn copied_shapes_keep_their_pictures_until_they_are_gone() {
+    let ctx = context();
+    let picture = ctx.load_texture("a", egui::ColorImage::example(), Default::default());
+    let id = picture.id();
+    let mut copied = None;
+    frame(&ctx, 1.0, |ui| {
+        let mark = Mark::new(ui);
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let image = Shape::image(id, WINDOW, uv, Color32::WHITE);
+        ui.painter().add(Shape::Vec(vec![image]));
+        copied = Some(mark.copy(ui.ctx()));
+    });
+    drop(picture);
+    let there = || ctx.tex_manager().read().meta(id).is_some();
+    assert!(there());
+    copied = None;
+    assert!(copied.is_none() && !there());
 }

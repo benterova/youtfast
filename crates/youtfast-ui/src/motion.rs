@@ -11,9 +11,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::emath::TSTransform;
-use egui::epaint::{ClippedShape, shape_transform::adjust_colors};
+use egui::epaint::{
+    ClippedShape, TextureManager, mutex::RwLock, shape_transform::adjust_colors,
+};
 use egui::layers::ShapeIdx;
-use egui::{Color32, Context, Id, LayerId, Order, Painter, Pos2, Rect, Shape, Ui, Vec2, vec2};
+use egui::{Color32, Context, Id, LayerId, Order, Painter, Pos2, Rect, Shape, TextureId, Ui, Vec2, vec2,};
 
 /// Small things: a press, a menu, the controls over a video.
 pub(crate) const IN: f32 = 0.16;
@@ -183,10 +185,10 @@ impl Change {
     }
 
     /// A row of a list on its way.
-    fn row(by: Vec2) -> Self {
+    fn row(place: &Place) -> Self {
         Self {
             with_edges: false,
-            ..Self::default().moved(by)
+            ..Self::fade(place.fade.0).moved(place.slip)
         }
     }
 
@@ -236,7 +238,55 @@ fn fade(shape: &mut Shape, alpha: f32) {
 }
 
 /// The last shapes of something that is gone, or that waits behind what is shown. Cheap to clone.
-pub(crate) type Shapes = Arc<Vec<ClippedShape>>;
+pub(crate) type Shapes = Arc<Copied>;
+
+/// Copied shapes and the pictures in them. Whoever made a picture gives it back once nothing draws it any more, so
+/// without a hold of their own the icons and thumbnails would be gone at once.
+pub(crate) struct Copied {
+    shapes: Vec<ClippedShape>,
+    pictures: Vec<TextureId>,
+    keeper: Arc<RwLock<TextureManager>>,
+}
+
+impl Copied {
+    fn new(ctx: &Context, shapes: Vec<ClippedShape>) -> Shapes {
+        fn collect(shape: &Shape, into: &mut Vec<TextureId>) {
+            match shape {
+                Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
+                shape => into.push(shape.texture_id()),
+            }
+        }
+        let mut pictures = Vec::new();
+        for clipped in &shapes {
+            collect(&clipped.shape, &mut pictures);
+        }
+        pictures.sort_unstable();
+        pictures.dedup();
+        let keeper = ctx.tex_manager();
+        {
+            let mut keeper = keeper.write();
+            // The first one is that of the letters, which always stays.
+            pictures.retain(|id| *id != TextureId::default() && keeper.meta(*id).is_some());
+            for id in &pictures {
+                keeper.retain(*id);
+            }
+        }
+        Arc::new(Self {
+            shapes,
+            pictures,
+            keeper,
+        })
+    }
+}
+
+impl Drop for Copied {
+    fn drop(&mut self) {
+        let mut keeper = self.keeper.write();
+        for id in &self.pictures {
+            keeper.free(*id);
+        }
+    }
+}
 
 /// A place in the list of what a layer paints in this frame.
 #[derive(Clone, Copy, Debug)]
@@ -286,7 +336,7 @@ impl Mark {
 
     /// The same without what was painted from the one index up to the other.
     pub(crate) fn copy_without(self, ctx: &Context, (from, to): (usize, usize)) -> Shapes {
-        Arc::new(ctx.graphics(|graphics| {
+        let shapes = ctx.graphics(|graphics| {
             let list = graphics.get(self.layer);
             list.into_iter()
                 .flat_map(|list| list.all_entries().enumerate().skip(self.at))
@@ -295,7 +345,8 @@ impl Mark {
                 .filter(|clipped| !matches!(clipped.shape, Shape::Callback(_) | Shape::Noop))
                 .cloned()
                 .collect()
-        }))
+        });
+        Copied::new(ctx, shapes)
     }
 }
 
@@ -307,7 +358,7 @@ pub(crate) fn paint(painter: &Painter, shapes: &Shapes, change: &Change) {
     let layer = painter.layer_id();
     painter.ctx().graphics_mut(|graphics| {
         let list = graphics.entry(layer);
-        for clipped in shapes.iter() {
+        for clipped in &shapes.shapes {
             let mut clipped = clipped.clone();
             change.apply(&mut clipped);
             list.add(clipped.clip_rect, clipped.shape);
@@ -617,13 +668,13 @@ pub(crate) fn popups(ctx: &Context) {
         let mark = Mark { layer, at: 0 };
         let shapes = mark.copy(ctx);
         // A layer that was there last frame and painted nothing in this one is closed.
-        if shapes.is_empty() {
+        if shapes.shapes.is_empty() {
             continue;
         }
         let popup = kept.0.entry(layer).or_insert_with(|| Popup {
             fade: Fade::default(),
             clock: Clock::default(),
-            shapes: Arc::default(),
+            shapes: Arc::clone(&shapes),
             seen: true,
         });
         popup.seen = true;
@@ -651,11 +702,13 @@ pub(crate) fn popups(ctx: &Context) {
     ctx.data_mut(|data| data.insert_temp(id, kept));
 }
 
-/// Where a row or a card of a list was, from the start of the list, and how far from there it is still seen.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Where a row or a card of a list was, from the start of the list, how far from there it is still seen, and how much
+/// of a new one is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
     at: Vec2,
     slip: Vec2,
+    fade: Fade,
 }
 
 /// The rows of a list that were seen last.
@@ -731,21 +784,21 @@ pub(crate) fn list<R>(
     let passed = places.clock.tick(now(&ctx));
     let window = ctx.content_rect().size().max_elem();
     let named = naming.rows.iter().filter_map(|(_, row)| *row);
-    let slips = settle(&mut places.rows, named.map(|(key, at)| (key, at - start)), passed, window);
-    let mut slips = slips.into_iter();
+    let named: Vec<_> = named.map(|(key, at)| (key, at - start)).collect();
+    let mut settled = settle(&mut places.rows, &named, passed, window).into_iter();
     let mut moving = false;
     for (index, (from, row)) in naming.rows.iter().enumerate() {
         let (Some(_), Some((end, _))) = (row, naming.rows.get(index + 1)) else {
             continue;
         };
-        let slip = slips.next().unwrap_or_default();
-        if slip != Vec2::ZERO {
+        let place = settled.next();
+        if let Some(place) = place.filter(|place| place.slip != Vec2::ZERO || place.fade.0 < 1.0) {
             moving = true;
             let mark = Mark {
                 layer: naming.layer,
                 at: *from,
             };
-            mark.change_to(&ctx, *end, &Change::row(slip));
+            mark.change_to(&ctx, *end, &Change::row(&place));
         }
     }
     if moving {
@@ -757,37 +810,52 @@ pub(crate) fn list<R>(
     result
 }
 
-/// How far each row is from its place now. One that was not seen before comes along with the one above it.
+/// How each row is seen now. One that was not seen before comes along with the one above it. If that one stays, others
+/// make room and the new one fades in there; a row that is only scrolled into sight is just there.
 fn settle(
     places: &mut HashMap<Id, Place>,
-    rows: impl Iterator<Item = (Id, Vec2)>,
+    rows: &[(Id, Vec2)],
     passed: f32,
     most: f32,
-) -> Vec<Vec2> {
+) -> Vec<Place> {
     let left = (-16.0 * passed).exp();
-    let mut seen = HashMap::with_capacity(places.len());
+    let changed = rows
+        .iter()
+        .any(|(key, at)| places.get(key).is_some_and(|old| old.at != *at));
+    let mut seen = HashMap::with_capacity(rows.len());
     let mut before = Vec2::ZERO;
-    let mut slips = Vec::new();
-    for (mut key, at) in rows {
+    let mut settled = Vec::with_capacity(rows.len());
+    for (key, at) in rows {
+        let (mut key, at) = (*key, *at);
         // The same video twice in a list.
         while seen.contains_key(&key) {
             key = key.with("again");
         }
-        let slip = places.get(&key).map_or(before, |old| {
+        let place = if let Some(old) = places.get(&key) {
             let slip = old.slip * left + (old.at - at);
             // From far away it is another list, or nobody could follow it.
-            if slip.length() < 0.5 || slip.length() > most {
-                Vec2::ZERO
-            } else {
-                slip
+            let none = slip.length() < 0.5 || slip.length() > most;
+            let mut fade = old.fade;
+            fade.step(true, passed, IN, IN);
+            Place {
+                at,
+                slip: if none { Vec2::ZERO } else { slip },
+                fade,
             }
-        });
-        before = slip;
-        seen.insert(key, Place { at, slip });
-        slips.push(slip);
+        } else {
+            let new = changed && before == Vec2::ZERO;
+            Place {
+                at,
+                slip: before,
+                fade: Fade(if new { 0.0 } else { 1.0 }),
+            }
+        };
+        before = place.slip;
+        seen.insert(key, place);
+        settled.push(place);
     }
     *places = seen;
-    slips
+    settled
 }
 
 /// What stands for a page while that loads.
