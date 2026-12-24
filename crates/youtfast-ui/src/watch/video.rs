@@ -88,6 +88,25 @@ pub(super) fn details(
     ui.add_space(12.0);
     channel_line(ui, state, watching, status, actions);
     ui.add_space(16.0);
+    if !state.tablet.on {
+        more_details(ui, state, watching, status, actions);
+        return;
+    }
+    let shape = (state.description_open, state.details.ready().is_some());
+    let id = egui::Id::new(("tablet-details", &watching.id));
+    crate::motion::unfold(ui, id, shape, |ui| {
+        more_details(ui, state, watching, status, actions);
+    });
+}
+
+/// The description and what comes with it.
+fn more_details(
+    ui: &mut Ui,
+    state: &mut State,
+    watching: &Video,
+    status: Option<&Status>,
+    actions: &mut Vec<Action>,
+) {
     description(ui, state, watching, actions);
     // On the tablet these open with the description, as on YouTube.
     if state.tablet.on && !state.description_open && has_description(state) {
@@ -309,10 +328,13 @@ pub(super) fn description(ui: &mut Ui, state: &State, watching: &Video, actions:
     });
     if tablet && !open {
         let id = ui.id().with("open-description");
-        if ui
-            .interact(card.response.rect, id, Sense::click())
-            .clicked()
-        {
+        let response = ui.interact(card.response.rect, id, Sense::click());
+        let pressed = widgets::press_fade(ui, &response);
+        if pressed > 0.0 {
+            let shade = state.palette.text.gamma_multiply(0.07 * pressed);
+            ui.painter().rect_filled(response.rect, 12.0, shade);
+        }
+        if response.clicked() {
             actions.push(Action::ToggleDescription);
         }
     }

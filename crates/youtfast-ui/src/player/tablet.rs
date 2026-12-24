@@ -16,7 +16,7 @@ use super::controls::{chapter_at, seek_bar};
 use super::surface::{on_video_style, picture};
 use super::{menu, overlays};
 use crate::tablet::TARGET;
-use crate::motion::{Change, Mark};
+use crate::motion::{self, Change, Mark, Reveal};
 use crate::tablet::gesture::{Gesture, Out, reach};
 use crate::tablet::journey::{self, Landing};
 use crate::widgets;
@@ -411,9 +411,9 @@ fn controls(
     covered.extend(overlays::skip_button(
         ui, rect, strip, state, status, shown, actions,
     ));
-    if shown {
+    Reveal::new("tablet-controls", shown).show(ui, |ui| {
         buttons(ui, rect, strip, state, status, full, covered, actions);
-    }
+    });
     if state.player_menu != PlayerMenu::Closed {
         let window = ui.ctx().content_rect();
         let live = state.watching_live();
@@ -433,7 +433,7 @@ fn controls(
 
 /// What is said over the picture without any controls: a skip, the double speed, the time a finger seeks to.
 fn notes(
-    ui: &Ui,
+    ui: &mut Ui,
     rect: Rect,
     state: &State,
     status: &Status,
@@ -455,9 +455,11 @@ fn notes(
     } else {
         overlays::osd(ui, rect, state);
     }
-    if state.tablet.fast.is_some() {
-        overlays::bubble(ui, pos2(rect.center().x, rect.top() + 40.0), "2×");
-    }
+    Reveal::new("tablet-fast", state.tablet.fast.is_some())
+        .from(vec2(0.0, -8.0))
+        .show(ui, |ui| {
+            overlays::bubble(ui, pos2(rect.center().x, rect.top() + 40.0), "2×");
+        });
     if let (Some(from), Some(to)) = (finger.scrub_from, state.seek_preview) {
         let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 6.0), rect.max);
         let part = (to / status.duration.max(0.001)) as f32;
@@ -523,19 +525,11 @@ fn autoplay_switch(ui: &Ui, at: egui::Pos2, on: bool, label: &str) -> bool {
     let track = Rect::from_center_size(at, vec2(34.0, 14.0));
     ui.painter()
         .rect_filled(track, CornerRadius::same(7), Color32::from_white_alpha(110));
-    let knob = pos2(
-        if on {
-            track.right() - 8.0
-        } else {
-            track.left() + 8.0
-        },
-        at.y,
-    );
-    let color = if on {
-        Color32::WHITE
-    } else {
-        Color32::from_gray(190)
-    };
+    let ctx = ui.ctx();
+    let part = ctx.animate_bool_with_time(response.id.with("on"), on, motion::IN);
+    let part = motion::between(part, 0.0, 1.0);
+    let knob = pos2(track.left() + 8.0 + (track.width() - 16.0) * part, at.y);
+    let color = widgets::mix(Color32::from_gray(190), Color32::WHITE, part);
     ui.painter().circle_filled(knob, 10.0, color);
     let icon = if on { Icon::Play } else { Icon::Pause };
     icon.image(Color32::BLACK, 12.0)

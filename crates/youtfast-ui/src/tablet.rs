@@ -47,6 +47,12 @@ pub(crate) fn on(ctx: &Context) -> bool {
     ctx.data(|data| data.get_temp(flag())).unwrap_or(false)
 }
 
+/// Draw what a test shows as the tablet does.
+#[cfg(test)]
+pub(crate) fn switch_on(ctx: &Context) {
+    ctx.data_mut(|data| data.insert_temp(flag(), true));
+}
+
 /// `desktop`, or what a finger needs.
 pub(crate) fn target(ctx: &Context, desktop: f32) -> f32 {
     if on(ctx) {
@@ -344,10 +350,12 @@ fn turned(
         last: None,
         old: None,
     });
+    let another = page != moved.page;
     moved.turn(page, state.view);
     let before = actions.len();
     let mark = Mark::new(ui);
     contents(ui, state, actions);
+    motion::placeholders_leave(ui, another);
     if actions.len() > before {
         moved.last = Some(mark.copy(&ctx));
     }

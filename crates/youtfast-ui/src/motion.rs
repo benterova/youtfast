@@ -13,7 +13,7 @@ use std::sync::Arc;
 use egui::emath::TSTransform;
 use egui::epaint::{ClippedShape, shape_transform::adjust_colors};
 use egui::layers::ShapeIdx;
-use egui::{Color32, Context, Id, LayerId, Order, Painter, Rect, Shape, Ui, Vec2, vec2};
+use egui::{Color32, Context, Id, LayerId, Order, Painter, Pos2, Rect, Shape, Ui, Vec2, vec2};
 
 /// Small things: a press, a menu, the controls over a video.
 pub(crate) const IN: f32 = 0.16;
@@ -146,6 +146,8 @@ pub(crate) struct Change {
     pub(crate) alpha: f32,
     /// They stay inside.
     pub(crate) inside: Rect,
+    /// What cuts them off moves too. A row of a list moves under the edge of the list, a page takes its edges along.
+    pub(crate) with_edges: bool,
 }
 
 impl Default for Change {
@@ -154,6 +156,7 @@ impl Default for Change {
             by: TSTransform::IDENTITY,
             alpha: 1.0,
             inside: Rect::EVERYTHING,
+            with_edges: true,
         }
     }
 }
@@ -171,6 +174,22 @@ impl Change {
         self
     }
 
+    /// Larger or smaller by `factor`, with `middle` in its place.
+    pub(crate) fn sized(middle: Pos2, factor: f32) -> Self {
+        Self {
+            by: TSTransform::new(middle.to_vec2() * (1.0 - factor), factor),
+            ..Self::default()
+        }
+    }
+
+    /// A row of a list on its way.
+    fn row(by: Vec2) -> Self {
+        Self {
+            with_edges: false,
+            ..Self::default().moved(by)
+        }
+    }
+
     pub(crate) fn inside(mut self, inside: Rect) -> Self {
         self.inside = inside;
         self
@@ -182,7 +201,9 @@ impl Change {
             return;
         }
         if self.by != TSTransform::IDENTITY {
-            clipped.clip_rect = self.by * clipped.clip_rect;
+            if self.with_edges {
+                clipped.clip_rect = self.by * clipped.clip_rect;
+            }
             place(&mut clipped.shape, self.by);
         }
         clipped.clip_rect = clipped.clip_rect.intersect(self.inside);
@@ -236,6 +257,11 @@ impl Mark {
 
     /// Change what was painted from here on.
     pub(crate) fn change(self, ctx: &Context, change: &Change) {
+        self.change_to(ctx, usize::MAX, change);
+    }
+
+    /// The same up to the index `end`.
+    fn change_to(self, ctx: &Context, end: usize, change: &Change) {
         if *change == Change::default() {
             return;
         }
@@ -243,7 +269,7 @@ impl Mark {
             let Some(list) = graphics.get_mut(self.layer) else {
                 return;
             };
-            for index in self.at..list.next_idx().0 {
+            for index in self.at..list.next_idx().0.min(end) {
                 list.mutate_shape(ShapeIdx(index), |shape| change.apply(shape));
             }
         });
@@ -294,6 +320,8 @@ struct Shown {
     fade: Fade,
     clock: Clock,
     last: Option<Shapes>,
+    /// When it was painted last.
+    pass: u64,
 }
 
 /// Something that comes and goes over a page: it fades, and comes from a little way off. Once it is no longer shown its
@@ -304,6 +332,7 @@ pub(crate) struct Reveal {
     enter: f32,
     leave: f32,
     from: Vec2,
+    solid: bool,
 }
 
 impl Reveal {
@@ -314,7 +343,25 @@ impl Reveal {
             enter: IN,
             leave: OUT,
             from: Vec2::ZERO,
+            solid: false,
         }
+    }
+
+    /// It only moves and does not fade: a sheet.
+    pub(crate) fn solid(mut self) -> Self {
+        self.solid = true;
+        self
+    }
+
+    /// What was shown, unless the page it is on was away since.
+    fn kept(&self, ctx: &Context) -> Option<Shown> {
+        let kept = ctx.data(|data| data.get_temp::<Shown>(self.id));
+        kept.filter(|kept| ctx.cumulative_pass_nr() <= kept.pass + 1)
+    }
+
+    /// Whether all of it is there.
+    pub(crate) fn there(&self, ctx: &Context) -> bool {
+        self.shown && self.kept(ctx).is_some_and(|kept| kept.fade.0 == 1.0)
     }
 
     pub(crate) fn from(mut self, from: Vec2) -> Self {
@@ -329,15 +376,17 @@ impl Reveal {
 
     pub(crate) fn show<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> Option<R> {
         let ctx = ui.ctx().clone();
-        let kept = ctx.data(|data| data.get_temp::<Shown>(self.id));
+        let kept = self.kept(&ctx);
         if !self.shown && kept.is_none() {
             return None;
         }
         let mut kept = kept.unwrap_or_default();
+        kept.pass = ctx.cumulative_pass_nr();
         let passed = kept.clock.tick(now(&ctx));
         kept.fade.step(self.shown, passed, self.enter, self.leave);
         let part = ease_out(kept.fade.0);
-        let change = Change::fade(part).moved(self.from * (1.0 - part));
+        let alpha = if self.solid { 1.0 } else { part };
+        let change = Change::fade(alpha).moved(self.from * (1.0 - part));
         let result = if self.shown {
             let mark = Mark::new(ui);
             let result = contents(ui);
@@ -406,33 +455,44 @@ pub(crate) fn pop(ctx: &Context, id: Id, on: bool) -> f32 {
     }
 }
 
-/// Open or close what `contents` lays out below here, by the height the page gives it. Only a change of `open` moves;
-/// whatever arrives later has its room at once.
-pub(crate) fn unfold<R>(
+#[derive(Clone, Copy)]
+struct Room<T> {
+    state: T,
+    height: f32,
+    width: f32,
+    glide: Option<(Glide, Clock)>,
+}
+
+/// Whether the room of [`unfold`] still changes, so that its height is none to remember.
+pub(crate) fn unfolding<T: Clone + Send + Sync + 'static>(ctx: &Context, id: Id) -> bool {
+    ctx.data(|data| data.get_temp::<Room<T>>(id))
+        .is_some_and(|room| room.glide.is_some())
+}
+
+/// Open or close what `contents` lays out below here, by the height the page gives it. Only a change of `state` moves;
+/// whatever grows by itself has its room at once.
+pub(crate) fn unfold<T, R>(
     ui: &mut Ui,
     id: Id,
-    open: bool,
+    state: T,
     contents: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    #[derive(Clone, Copy)]
-    struct Room {
-        open: bool,
-        height: f32,
-        glide: Option<(Glide, Clock)>,
-    }
+) -> R
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
     let ctx = ui.ctx().clone();
-    let room = ctx.data(|data| data.get_temp::<Room>(id));
-    let start = ui.next_widget_position();
-    let width = ui.available_width();
-    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-        start,
-        vec2(width, ui.available_height()),
-    )));
+    // Another width is another page.
+    let place = ui.available_rect_before_wrap();
+    let (start, width) = (place.min, place.width());
+    let room = ctx
+        .data(|data| data.get_temp::<Room<T>>(id))
+        .filter(|room| room.width == width);
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(place));
     let mark = Mark::new(&inner);
     let result = contents(&mut inner);
     let height = inner.min_rect().height();
-    let mut glide = room.and_then(|room| {
-        let turned = room.open != open;
+    let glide = room.and_then(|room| {
+        let turned = room.state != state;
         let (mut glide, mut clock) = match room.glide {
             Some(glide) => glide,
             None if turned => (Glide::rest(room.height), Clock::default()),
@@ -442,11 +502,6 @@ pub(crate) fn unfold<R>(
         glide.step(clock.tick(now(&ctx)), 0.5);
         glide.moving().then_some((glide, clock))
     });
-    // Another width is another page.
-    if ctx.data(|data| data.get_temp::<f32>(id.with("width"))) != Some(width) {
-        glide = None;
-        ctx.data_mut(|data| data.insert_temp(id.with("width"), width));
-    }
     let shown = glide.map_or(height, |(glide, _)| glide.at);
     if glide.is_some() {
         let inside = Rect::from_min_size(start, vec2(width, shown)).expand2(vec2(40.0, 0.0));
@@ -461,8 +516,9 @@ pub(crate) fn unfold<R>(
         data.insert_temp(
             id,
             Room {
-                open,
+                state,
                 height: shown,
+                width,
                 glide,
             },
         );
@@ -502,6 +558,25 @@ pub(crate) fn arrival(ctx: &Context, picture: Id, ready: bool) -> f32 {
         again(ctx);
     }
     part
+}
+
+/// The shapes of `layer` lie `by` lower, but not the shade over the whole window behind a dialog.
+fn rises(ctx: &Context, layer: LayerId, by: f32) {
+    let window = ctx.content_rect();
+    let change = Change::default().moved(vec2(0.0, by));
+    ctx.graphics_mut(|graphics| {
+        let Some(list) = graphics.get_mut(layer) else {
+            return;
+        };
+        for index in 0..list.next_idx().0 {
+            list.mutate_shape(ShapeIdx(index), |clipped| {
+                let shade = matches!(&clipped.shape, Shape::Rect(rect) if rect.rect.contains_rect(window));
+                if !shade {
+                    change.apply(clipped);
+                }
+            });
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -556,7 +631,7 @@ pub(crate) fn popups(ctx: &Context) {
         if popup.fade.moving(true) {
             popup.fade.step(true, popup.clock.tick(now), IN, OUT);
             let rise = POPUP * (1.0 - ease_out(popup.fade.0));
-            mark.change(ctx, &Change::default().moved(vec2(0.0, rise)));
+            rises(ctx, layer, rise);
             again(ctx);
         } else {
             popup.clock.stop();
@@ -575,3 +650,209 @@ pub(crate) fn popups(ctx: &Context) {
     });
     ctx.data_mut(|data| data.insert_temp(id, kept));
 }
+
+/// Where a row or a card of a list was, from the start of the list, and how far from there it is still seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Place {
+    at: Vec2,
+    slip: Vec2,
+}
+
+/// The rows of a list that were seen last.
+#[derive(Clone, Default)]
+struct Places {
+    rows: HashMap<Id, Place>,
+    width: f32,
+    clock: Clock,
+}
+
+/// The rows that a list has named in this frame.
+struct Naming {
+    layer: LayerId,
+    /// The index of the first shape, and whose they are from there on.
+    rows: Vec<(usize, Option<(Id, Pos2)>)>,
+}
+
+thread_local! {
+    /// The list whose rows are painted now.
+    static NAMING: std::cell::RefCell<Option<Naming>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What is painted from here on, up to the next one, is the row or card `key` of the list, which belongs at `at`.
+pub(crate) fn name(ui: &Ui, key: Id, at: Pos2) {
+    put_down(ui, Some((key, at)));
+}
+
+/// The row ends here.
+pub(crate) fn row_ends(ui: &Ui) {
+    put_down(ui, None);
+}
+
+fn put_down(ui: &Ui, row: Option<(Id, Pos2)>) {
+    NAMING.with_borrow_mut(|naming| {
+        if let Some(naming) = naming
+            && naming.layer == ui.layer_id()
+        {
+            naming.rows.push((Mark::new(ui).at, row));
+        }
+    });
+}
+
+/// A list whose rows glide to their new places when others come, go or change places. `contents` names them. What
+/// scrolls does not move in here, as places count from `start`.
+pub(crate) fn list<R>(
+    ui: &mut Ui,
+    id: Id,
+    start: Pos2,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    if !crate::tablet::on(ui.ctx()) {
+        return contents(ui);
+    }
+    let naming = Naming {
+        layer: ui.layer_id(),
+        rows: Vec::new(),
+    };
+    let outer = NAMING.replace(Some(naming));
+    let result = contents(ui);
+    row_ends(ui);
+    let Some(naming) = NAMING.replace(outer) else {
+        return result;
+    };
+    let ctx = ui.ctx().clone();
+    let id = id.with("list-places");
+    let mut places = ctx
+        .data_mut(|data| data.remove_temp::<Places>(id))
+        .unwrap_or_default();
+    if places.width != ui.available_width() {
+        places.rows.clear();
+        places.width = ui.available_width();
+    }
+    let passed = places.clock.tick(now(&ctx));
+    let window = ctx.content_rect().size().max_elem();
+    let named = naming.rows.iter().filter_map(|(_, row)| *row);
+    let slips = settle(&mut places.rows, named.map(|(key, at)| (key, at - start)), passed, window);
+    let mut slips = slips.into_iter();
+    let mut moving = false;
+    for (index, (from, row)) in naming.rows.iter().enumerate() {
+        let (Some(_), Some((end, _))) = (row, naming.rows.get(index + 1)) else {
+            continue;
+        };
+        let slip = slips.next().unwrap_or_default();
+        if slip != Vec2::ZERO {
+            moving = true;
+            let mark = Mark {
+                layer: naming.layer,
+                at: *from,
+            };
+            mark.change_to(&ctx, *end, &Change::row(slip));
+        }
+    }
+    if moving {
+        again(&ctx);
+    } else {
+        places.clock.stop();
+    }
+    ctx.data_mut(|data| data.insert_temp(id, places));
+    result
+}
+
+/// How far each row is from its place now. One that was not seen before comes along with the one above it.
+fn settle(
+    places: &mut HashMap<Id, Place>,
+    rows: impl Iterator<Item = (Id, Vec2)>,
+    passed: f32,
+    most: f32,
+) -> Vec<Vec2> {
+    let left = (-16.0 * passed).exp();
+    let mut seen = HashMap::with_capacity(places.len());
+    let mut before = Vec2::ZERO;
+    let mut slips = Vec::new();
+    for (mut key, at) in rows {
+        // The same video twice in a list.
+        while seen.contains_key(&key) {
+            key = key.with("again");
+        }
+        let slip = places.get(&key).map_or(before, |old| {
+            let slip = old.slip * left + (old.at - at);
+            // From far away it is another list, or nobody could follow it.
+            if slip.length() < 0.5 || slip.length() > most {
+                Vec2::ZERO
+            } else {
+                slip
+            }
+        });
+        before = slip;
+        seen.insert(key, Place { at, slip });
+        slips.push(slip);
+    }
+    *places = seen;
+    slips
+}
+
+/// What stands for a page while that loads.
+#[derive(Clone)]
+struct Waiting {
+    shapes: Shapes,
+    pass: u64,
+    fade: Fade,
+    clock: Clock,
+}
+
+fn waiting_id() -> Id {
+    Id::new("tablet-placeholders")
+}
+
+/// What was painted from `mark` on stands for something that loads.
+pub(crate) fn placeholders(ui: &Ui, mark: Mark) {
+    if !crate::tablet::on(ui.ctx()) {
+        return;
+    }
+    let waiting = Waiting {
+        shapes: mark.copy(ui.ctx()),
+        pass: ui.ctx().cumulative_pass_nr(),
+        fade: Fade(1.0),
+        clock: Clock::default(),
+    };
+    ui.data_mut(|data| data.insert_temp(waiting_id(), waiting));
+}
+
+/// Call after a page was painted: the placeholders of what has arrived fade over it. On `another` page they are gone.
+pub(crate) fn placeholders_leave(ui: &Ui, another: bool) {
+    let ctx = ui.ctx();
+    let Some(mut waiting) = ctx.data(|data| data.get_temp::<Waiting>(waiting_id())) else {
+        return;
+    };
+    if waiting.pass == ctx.cumulative_pass_nr() {
+        return;
+    }
+    waiting.fade.step(false, waiting.clock.tick(now(ctx)), IN, IN);
+    if another || waiting.fade.0 == 0.0 {
+        ctx.data_mut(|data| data.remove::<Waiting>(waiting_id()));
+        return;
+    }
+    paint(ui.painter(), &waiting.shapes, &Change::fade(waiting.fade.0));
+    again(ctx);
+    ctx.data_mut(|data| data.insert_temp(waiting_id(), waiting));
+}
+
+/// Fade in what `contents` paints once it is `ready`, if it was waited for.
+pub(crate) fn arrives<R>(
+    ui: &mut Ui,
+    id: Id,
+    ready: bool,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let mark = Mark::new(ui);
+    let result = contents(ui);
+    if crate::tablet::on(ui.ctx()) {
+        let part = since_change(ui.ctx(), id, ready, IN);
+        if ready {
+            mark.change(ui.ctx(), &Change::fade(part));
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests;

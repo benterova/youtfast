@@ -105,6 +105,7 @@ fn show_tablet(
     }
     cast::show(ui.ctx(), state, actions);
     downloads::modals(ui.ctx(), state, actions);
+    motion::popups(ui.ctx());
 }
 
 pub fn show(

@@ -1,6 +1,6 @@
 //! The watch page for a finger: the video stays, what is about it and the lists scroll beside or under it.
 
-use egui::{Align2, CornerRadius, Margin, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align2, CornerRadius, Id, Margin, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
 use youtfast_app::{Action, State};
 use youtfast_appearance::icons::Icon;
 use youtfast_appearance::theme;
@@ -12,6 +12,7 @@ use youtfast_mpv::{Status, VideoSurface};
 use super::comments::comments;
 use super::queue::queue;
 use super::video::details;
+use crate::motion::{self, Change, Mark, PAGE, Reveal, Shapes};
 use crate::tablet::layout;
 use crate::{player, results, widgets};
 
@@ -129,10 +130,42 @@ fn under_video(
     status: Option<&Status>,
     actions: &mut Vec<Action>,
 ) {
-    if state.tablet.comments.as_deref() == Some(watching.id.as_str()) {
-        comments_panel(ui, state, watching, actions);
-        return;
+    let open = state.tablet.comments.as_deref() == Some(watching.id.as_str());
+    let room = ui.max_rect();
+    let ctx = ui.ctx().clone();
+    let covered = Id::new("tablet-under-comments");
+    let sheet = Reveal::new("tablet-comments", open)
+        .from(vec2(0.0, room.height()))
+        .times(PAGE, PAGE * 0.8)
+        .solid();
+    if !open {
+        let mark = Mark::new(ui);
+        about(&mut ui.new_child(UiBuilder::new().max_rect(room)), state, watching, status, actions);
+        // It was tapped: the sheet comes over what is shown now.
+        if state.tablet.comments.is_some() {
+            let shapes = mark.copy(&ctx);
+            ctx.data_mut(|data| data.insert_temp(covered, shapes));
+            motion::again(&ctx);
+        }
+    } else if sheet.there(&ctx) {
+        ctx.data_mut(|data| data.remove::<Shapes>(covered));
+    } else if let Some(shapes) = ctx.data(|data| data.get_temp::<Shapes>(covered)) {
+        motion::paint(ui.painter(), &shapes, &Change::default());
     }
+    sheet.show(ui, |ui| {
+        ui.painter()
+            .rect_filled(room, CornerRadius::ZERO, state.palette.window);
+        comments_panel(ui, state, watching, actions);
+    });
+}
+
+fn about(
+    ui: &mut Ui,
+    state: &mut State,
+    watching: &Video,
+    status: Option<&Status>,
+    actions: &mut Vec<Action>,
+) {
     let page = ScrollArea::vertical()
         .id_salt(("tablet-about", &watching.id))
         .auto_shrink(false);
@@ -166,7 +199,10 @@ fn about_and_comments(
             ui.label(egui::RichText::new(comments_title(state)).font(theme::bold(18.0)).color(color));
             ui.add_space(4.0);
         }
-        all_comments(ui, state, actions);
+        let id = Id::new(("tablet-comments-come", &watching.id));
+        motion::arrives(ui, id, state.comments.ready().is_some(), |ui| {
+            all_comments(ui, state, actions);
+        });
     });
 }
 
@@ -205,11 +241,8 @@ fn comments_card(ui: &mut Ui, state: &State) -> bool {
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &title)
     });
-    let fill = if response.is_pointer_button_down_on() {
-        palette.surface_hover
-    } else {
-        palette.surface
-    };
+    let pressed = widgets::press_fade(ui, &response);
+    let fill = widgets::mix(palette.surface, palette.surface_hover, pressed);
     ui.painter().rect_filled(rect, CornerRadius::same(12), fill);
     let left = rect.left() + 14.0;
     let color = if off { palette.secondary } else { palette.text };
@@ -311,7 +344,20 @@ fn suggested(state: &State) -> Vec<&Video> {
 /// Rows in the column beside the video, large cards where there is room for two.
 fn suggestions(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     queue(ui, state, actions);
+    let video = state.watching.as_ref().map(|video| &video.id);
+    let id = Id::new(("tablet-suggestions-come", video));
     let videos = suggested(state);
+    motion::arrives(ui, id, !videos.is_empty(), |ui| {
+        suggested_videos(ui, state, videos, actions);
+    });
+}
+
+fn suggested_videos(
+    ui: &mut Ui,
+    state: &State,
+    videos: Vec<&Video>,
+    actions: &mut Vec<Action>,
+) {
     let columns = (ui.available_width() / CARD).floor() as usize;
     if columns < 2 {
         results::video_rows(ui, state, videos, actions);

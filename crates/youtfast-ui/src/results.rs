@@ -7,7 +7,7 @@
 use egui::{Align, CornerRadius, Layout, RichText, Stroke, Ui, vec2};
 use youtfast_i18n::{format as trf, gettext as tr};
 
-use super::widgets;
+use super::{motion, widgets};
 use youtfast_app::Action;
 use youtfast_app::State;
 use youtfast_appearance::icons::Icon;
@@ -441,14 +441,18 @@ pub fn virtual_rows(
         );
         let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         rows.skip_ahead_auto_ids(range.start);
-        for index in range {
-            let rect = egui::Rect::from_min_size(
-                total.min + egui::vec2(0.0, index as f32 * stride),
-                egui::vec2(total.width(), height),
-            );
-            let mut item = rows.new_child(egui::UiBuilder::new().id_salt(index).max_rect(rect));
-            row(&mut item, index);
-        }
+        let id = ui.id();
+        motion::list(&mut rows, id, total.min, |rows| {
+            for index in range {
+                let rect = egui::Rect::from_min_size(
+                    total.min + egui::vec2(0.0, index as f32 * stride),
+                    egui::vec2(total.width(), height),
+                );
+                let mut item = rows.new_child(egui::UiBuilder::new().id_salt(index).max_rect(rect));
+                row(&mut item, index);
+                motion::row_ends(&item);
+            }
+        });
     }
     ui.advance_cursor_after_rect(total);
 }
@@ -623,6 +627,7 @@ pub fn loading_content(ui: &mut Ui, state: &State, what: &'static str) {
 
 fn loading_placeholders(ui: &mut Ui, state: &State) -> Vec<egui::Rect> {
     use youtfast_core::model::{ChannelTab, View};
+    let mark = motion::Mark::new(ui);
     let cards = state.view == View::Home
         || (state.view == View::Channel
             && matches!(
@@ -718,6 +723,7 @@ fn loading_placeholders(ui: &mut Ui, state: &State) -> Vec<egui::Rect> {
             rects.push(rect);
         }
     }
+    motion::placeholders(ui, mark);
     rects
 }
 

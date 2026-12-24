@@ -453,6 +453,8 @@ mod tests {
         };
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(640.0, 360.0));
         let content = || PictureContent {
+            held: None,
+            poster: None,
             locale: Locale::default(),
             audio_only: false,
             thumbnail: None,

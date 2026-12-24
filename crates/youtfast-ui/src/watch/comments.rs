@@ -154,6 +154,9 @@ pub(super) fn comment_row_cached(
     // One entry per comment, replaced when the width changes. Its signature
     // covers what else decides the height without hashing the whole text.
     let key = egui::Id::new(("comment-layout", comment.id.as_str()));
+    /// The text is open; the replies are, and have come.
+    type Shape = (bool, Option<bool>);
+    let unfold = egui::Id::new(("comment-unfold", comment.id.as_str()));
     let signature = if closed {
         comment_signature(
             comment,
@@ -199,6 +202,7 @@ pub(super) fn comment_row_cached(
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
             comment_header(ui, state, comment, author, channel.as_ref(), actions);
+            let mut body = |ui: &mut Ui| {
             let open = state.comments_open.contains(&comment.id);
             let collapsed = !open
                 && widgets::spans_truncated(
@@ -234,10 +238,21 @@ pub(super) fn comment_row_cached(
                 ui.add_space(4.0);
                 reply_column(ui, state, replies, actions);
             }
+            };
+            if state.tablet.on {
+                let replies = state.replies.get(&comment.id);
+                let shape: Shape = (
+                    state.comments_open.contains(&comment.id),
+                    replies.map(|replies| replies.ready().is_some()),
+                );
+                crate::motion::unfold(ui, unfold, shape, body);
+            } else {
+                body(ui);
+            }
         });
     });
     ui.add_space(16.0);
-    if closed {
+    if closed && !crate::motion::unfolding::<Shape>(ui.ctx(), unfold) {
         let height = (ui.next_widget_position().y - top.y - ui.spacing().item_spacing.y).max(0.0);
         heights.record(key, width, signature, height);
     }

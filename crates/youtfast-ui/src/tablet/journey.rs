@@ -73,6 +73,8 @@ pub(crate) struct Journey {
     tapped: Option<Tapped>,
     window: Rect2,
     layout: Rect2,
+    /// The place of the video on the page before anything is scrolled.
+    place: Rect2,
     mini: Rect2,
     /// What was shown last: `None` before the first frame.
     seen: Option<(Option<String>, bool)>,
@@ -170,6 +172,14 @@ impl Journey {
     fn arrive(&mut self, scene: &Scene<'_>, now: f64) {
         let turned = self.window.0 != scene.window;
         self.window = Rect2(scene.window);
+        let before = std::mem::replace(&mut self.place, Rect2(scene.video)).0;
+        // Theatre mode: the video goes on from where it is to its larger or smaller place.
+        let on = self.seen.as_ref().is_some_and(|(video, _)| video.is_some());
+        if !turned && before != scene.video && on && scene.watch.is_some() && self.resting() {
+            let shown = self.layout.0;
+            self.slip = (shown.min - scene.video.min, shown.max - scene.video.max);
+            self.layout = Rect2(scene.video);
+        }
         if turned || self.layout.0 == Rect::ZERO || scene.watch.is_some() && self.resting() {
             self.layout = Rect2(scene.video);
         }
@@ -179,7 +189,9 @@ impl Journey {
         let tapped = self.tapped.take_if(|tapped| {
             scene.watch == Some(tapped.video.as_str()) || now - tapped.at > TAPPED_FOR
         });
-        let tapped = tapped.filter(|tapped| scene.watch == Some(tapped.video.as_str()));
+        let tapped = tapped.filter(|tapped| {
+            scene.watch == Some(tapped.video.as_str()) && now - tapped.at <= TAPPED_FOR
+        });
         let before = self
             .seen
             .replace((scene.watch.map(str::to_owned), scene.full));
@@ -487,3 +499,6 @@ pub(crate) enum Landing {
     /// From the whole screen to the page.
     Page,
 }
+
+#[cfg(test)]
+mod tests;

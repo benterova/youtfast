@@ -364,6 +364,7 @@ fn video_row_sized(
     if !ui.is_rect_visible(rect) {
         return response;
     }
+    crate::motion::name(ui, Id::new(&video.id), rect.min);
     let spec = style_spec(ui);
     row_fill_radius(
         ui,
@@ -440,6 +441,7 @@ pub fn video_card(
     if !ui.is_rect_visible(rect) {
         return response;
     }
+    crate::motion::name(ui, Id::new(&video.id), rect.min);
     let spec = style_spec(ui);
     row_fill_radius(
         ui,

@@ -1,5 +1,7 @@
 //! The queue, Up next and related videos beside the video.
 
+use crate::motion;
+
 use super::{Action, Fetch, Icon, Locale, Sense, State, Stroke, Ui, Video, results, tr, widgets};
 
 #[derive(Clone)]
@@ -8,6 +10,18 @@ pub(super) struct QueueDrag(pub(super) String);
 /// The videos queued to play next. A handle, up/down buttons and an
 /// inline remove control keep every action visible and keyboard reachable.
 pub(super) fn queue(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    if !crate::tablet::on(ui.ctx()) {
+        queue_rows(ui, state, actions);
+        return;
+    }
+    let id = egui::Id::new("tablet-queue");
+    motion::unfold(ui, id, state.queue.len(), |ui| {
+        let start = ui.next_widget_position();
+        motion::list(ui, id, start, |ui| queue_rows(ui, state, actions));
+    });
+}
+
+fn queue_rows(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let locale: Locale = state.settings.language;
     if state.queue.is_empty() {
         return;

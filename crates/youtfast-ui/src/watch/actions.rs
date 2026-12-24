@@ -1,5 +1,7 @@
 //! The like/dislike pill and the action row under the video.
 
+use crate::motion::{Change, Mark};
+
 use super::menus::{download_menu, save_menu, share_menu};
 use super::{
     Action, Color32, CornerRadius, Fetch, Icon, Locale, Palette, Rating, Rect, Response, RichText,
@@ -61,6 +63,16 @@ pub(super) fn rating_buttons(ui: &mut Ui, state: &State, actions: &mut Vec<Actio
     };
     let liked = rating == Some(Rating::Like);
     let disliked = rating == Some(Rating::Dislike);
+    // Only what a finger switches on swells, not a rating that arrives.
+    let video = state.watching.as_ref().map(|video| &video.id);
+    let swell = |name: &str, on: bool| {
+        if !state.tablet.on {
+            return 1.0;
+        }
+        let id = egui::Id::new((name, video, rating.is_some()));
+        crate::motion::pop(ui.ctx(), id, on)
+    };
+    let swell = (swell("tablet-like", liked), swell("tablet-dislike", disliked));
     let (like, dislike) = rating_pill(
         ui,
         palette,
@@ -68,6 +80,7 @@ pub(super) fn rating_buttons(ui: &mut Ui, state: &State, actions: &mut Vec<Actio
         liked,
         disliked,
         enabled,
+        swell,
     );
     // Disabled halves only hover, with the reason as their hint.
     let hover = |response: Response, on_text: &str, off_text: &str, on: bool| {
@@ -120,6 +133,7 @@ pub(super) fn rating_pill(
     liked: bool,
     disliked: bool,
     enabled: bool,
+    swell: (f32, f32),
 ) -> (Response, Response) {
     let height = crate::tablet::target(ui.ctx(), 34.0);
     let icon = 18.0;
@@ -203,9 +217,13 @@ pub(super) fn rating_pill(
     let icon_rect = |left: f32| {
         Rect::from_center_size(pos2(left + icon / 2.0, rect.center().y), vec2(icon, icon))
     };
-    Icon::ThumbsUp
-        .image(tint, icon)
-        .paint_at(ui, icon_rect(like_rect.left() + pad));
+    // The picture keeps its size and only what is painted grows, so that no other one is made.
+    let thumb = |picture: Icon, rect: Rect, swell: f32| {
+        let mark = Mark::new(ui);
+        picture.image(tint, icon).paint_at(ui, rect);
+        mark.change(ui.ctx(), &Change::sized(rect.center(), swell));
+    };
+    thumb(Icon::ThumbsUp, icon_rect(like_rect.left() + pad), swell.0);
     if let Some(galley) = galley {
         let pos = pos2(
             like_rect.left() + pad + icon + 6.0,
@@ -213,18 +231,21 @@ pub(super) fn rating_pill(
         );
         ui.painter().galley(pos, galley, tint);
     }
-    Icon::ThumbsDown
-        .image(tint, icon)
-        .paint_at(ui, icon_rect(dislike_rect.left() + 12.0));
+    let down = icon_rect(dislike_rect.left() + 12.0);
+    thumb(Icon::ThumbsDown, down, swell.1);
     (like, dislike)
 }
 
 /// A plain clickable label (YouTube's "more" and "Show less").
 pub(super) fn text_link(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> Response {
-    ui.add(
+    let mark = Mark::new(ui);
+    let response = ui.add(
         egui::Label::new(RichText::new(text).font(font).color(color))
             .sense(Sense::click())
             .selectable(false),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    );
+    if crate::tablet::on(ui.ctx()) && response.is_pointer_button_down_on() {
+        mark.change(ui.ctx(), &Change::fade(0.55));
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
