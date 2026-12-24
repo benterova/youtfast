@@ -286,6 +286,18 @@ impl Mpv {
                 }
             }
         }
+        // mpv watches the Wayland clipboard from a thread of its own, which
+        // YouTFast has no use for. In mpv 0.40 that thread never closes the
+        // pipe of an offer without UTF-8 text (a copied picture, say): it
+        // then polls without waiting and takes a whole core until something
+        // else is copied. Releases before 0.40 lack the option.
+        // SAFETY: valid handle and NUL-terminated strings.
+        let code = unsafe {
+            ffi::mpv_set_option_string(handle.ptr(), c"clipboard-backends".as_ptr(), c"".as_ptr())
+        };
+        if code < 0 {
+            log::debug!("mpv has no clipboard to switch off");
+        }
         // SAFETY: valid handle, options set, not yet initialized.
         check(unsafe { ffi::mpv_initialize(handle.ptr()) }, "starting mpv")?;
 
