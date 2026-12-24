@@ -79,13 +79,16 @@ fn follow(
     let rect = response.rect;
     // The place stays known in the frame in which the finger lifts. The start is where it touched: a quick swipe can lie
     // within one slow frame.
-    let (now, at, start, released, lost) = ui.input(|input| {
+    let fast = finger.gesture.fast();
+    let (now, at, start, released, lost, down) = ui.input(|input| {
         (
             input.time,
             input.pointer.interact_pos().or(input.pointer.latest_pos()),
             input.pointer.press_origin(),
             input.pointer.primary_released(),
-            input.multi_touch().is_some() || !input.focused,
+            // While it plays fast, a palm or the other thumb may touch the glass too.
+            (input.multi_touch().is_some() && !fast) || !input.focused,
+            input.pointer.any_down(),
         )
     });
     let lost = lost || touch::cancelled(ui.ctx());
@@ -99,6 +102,11 @@ fn follow(
         .contains(start.or(at).unwrap_or(rect.center()));
     let mut outs = Vec::new();
     let gesture = &mut finger.gesture;
+    let held = if fast {
+        down
+    } else {
+        response.is_pointer_button_down_on()
+    };
     if gesture.pressed() {
         if let Some(at) = at
             && !lost
@@ -110,7 +118,7 @@ fn follow(
             outs.extend(gesture.cancel());
         } else if released {
             outs.extend(gesture.up(now));
-        } else if !response.is_pointer_button_down_on() {
+        } else if !held {
             outs.extend(gesture.cancel());
         }
     } else if !lost

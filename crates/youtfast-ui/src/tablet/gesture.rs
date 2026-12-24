@@ -2,13 +2,24 @@
 //! is, and says what that means.
 //!
 //! As in YouTube's own app: one tap shows or hides the controls. Two taps on a half of the video skip, and further taps
-//! there add to it. No tap pauses; the button does. The second tap held, or a plain hold, plays fast until the finger lifts. Up and down change the size, across
-//! seeks.
+//! there add to it. No tap pauses; the button does. The second tap held, or a plain hold, plays fast until the finger
+//! lifts. Up and down change the size, across seeks.
+//!
+//! A thumb that holds is never quite still, and the glass loses it at times. So a hold allows for more movement than a
+//! tap would, and a finger that comes back at once goes on playing fast.
 
 use egui::{Pos2, Rect, Vec2};
 
 /// How far a finger goes before it is a movement.
-const SLOP: f32 = 14.0;
+const SLOP: f32 = 24.0;
+/// The same for a second tap: nobody seeks with one, but many hold it.
+const SLOP_SECOND: f32 = 48.0;
+/// How far apart two taps may be, whatever halves they are on.
+const NEAR: f32 = 110.0;
+/// A finger back within this time, and this near, had not meant to end the fast playback.
+const BACK: f64 = 0.3;
+/// How long it then lies there first, so that a tap is still a tap.
+const HOLD_BACK: f64 = 0.08;
 /// How long after a tap the next one still belongs to it.
 const DOUBLE: f64 = 0.28;
 /// How long after a skip a further single tap adds to it.
@@ -60,10 +71,13 @@ enum Doing {
 #[derive(Clone, Copy, Debug)]
 struct Press {
     from: Pos2,
+    last: Pos2,
     at: f64,
     zone: Zone,
     /// It follows a tap at the same place.
     second: bool,
+    /// How long it lies there before it plays fast.
+    hold: f64,
     doing: Doing,
     /// It began at the edge of the screen, where swipes belong to the system.
     edge: bool,
@@ -72,6 +86,8 @@ struct Press {
 #[derive(Clone, Copy, Debug)]
 struct Taps {
     zone: Zone,
+    /// Where the last one was.
+    at: Pos2,
     /// 1 is a single tap that may still become a double one.
     count: u32,
     until: f64,
@@ -81,6 +97,8 @@ struct Taps {
 pub struct Gesture {
     press: Option<Press>,
     taps: Option<Taps>,
+    /// Where the finger that played fast lifted last, and when.
+    lifted: Option<(Pos2, f64)>,
 }
 
 pub fn zone(video: Rect, at: Pos2) -> Zone {
@@ -96,16 +114,40 @@ impl Gesture {
         self.press.is_some()
     }
 
+    /// Whether this finger plays fast now.
+    pub fn fast(&self) -> bool {
+        self.press.is_some_and(|press| press.doing == Doing::Fast)
+    }
+
     pub fn down(&mut self, video: Rect, at: Pos2, now: f64) -> Option<Out> {
         let late = self.tick(now);
-        let zone = zone(video, at);
+        let mut zone = zone(video, at);
         // A tap somewhere else ends what was waited for.
-        let other = self.taps.take_if(|taps| taps.zone != zone);
+        let other = self
+            .taps
+            .take_if(|taps| taps.zone != zone && taps.at.distance(at) > NEAR);
+        // Two taps across the middle are for the half of the first.
+        if let Some(taps) = &self.taps {
+            zone = taps.zone;
+        }
+        let back = self
+            .lifted
+            .take()
+            .is_some_and(|(place, then)| now - then <= BACK && place.distance(at) <= NEAR);
+        let second = self.taps.is_some();
         self.press = Some(Press {
             from: at,
+            last: at,
             at: now,
             zone,
-            second: self.taps.is_some(),
+            second: second || back,
+            hold: if back {
+                HOLD_BACK
+            } else if second {
+                HOLD_SECOND
+            } else {
+                HOLD
+            },
             doing: Doing::Waiting,
             edge: false,
         });
@@ -121,9 +163,11 @@ impl Gesture {
 
     pub fn moved(&mut self, video: Rect, to: Pos2) -> Option<Out> {
         let press = self.press.as_mut()?;
+        press.last = to;
         let way: Vec2 = to - press.from;
         if press.doing == Doing::Waiting {
-            if way.length() < SLOP {
+            let slop = if press.second { SLOP_SECOND } else { SLOP };
+            if way.length() < slop {
                 return None;
             }
             press.doing = if press.edge {
@@ -150,7 +194,10 @@ impl Gesture {
         let late = self.tick(now);
         let press = self.press.take()?;
         match press.doing {
-            Doing::Fast => return late.is_none().then_some(Out::Fast(false)),
+            Doing::Fast => {
+                self.lifted = Some((press.last, now));
+                return late.is_none().then_some(Out::Fast(false));
+            }
             Doing::Scrub => return Some(Out::ScrubEnd { go: true }),
             Doing::Vertical | Doing::Done => return None,
             Doing::Waiting => {}
@@ -159,6 +206,7 @@ impl Gesture {
         let wait = if count == 1 { DOUBLE } else { CHAIN };
         self.taps = Some(Taps {
             zone: press.zone,
+            at: press.last,
             count,
             until: now + wait,
         });
@@ -181,8 +229,7 @@ impl Gesture {
     /// What the time that passed means.
     pub fn tick(&mut self, now: f64) -> Option<Out> {
         if let Some(press) = &mut self.press {
-            let hold = if press.second { HOLD_SECOND } else { HOLD };
-            if press.doing == Doing::Waiting && now - press.at >= hold {
+            if press.doing == Doing::Waiting && now - press.at >= press.hold {
                 press.doing = Doing::Fast;
                 self.taps = None;
                 return Some(Out::Fast(true));
@@ -199,7 +246,7 @@ impl Gesture {
     pub fn next(&self) -> Option<f64> {
         match &self.press {
             Some(press) if press.doing == Doing::Waiting => {
-                Some(press.at + if press.second { HOLD_SECOND } else { HOLD })
+                Some(press.at + press.hold)
             }
             Some(_) => None,
             None => self.taps.map(|taps| taps.until),
@@ -347,6 +394,54 @@ mod tests {
         assert_eq!(gesture.tick(1.41), Some(Out::Fast(true)));
         assert_eq!(gesture.cancel(), Some(Out::Fast(false)));
         assert_eq!(gesture.cancel(), None);
+    }
+
+    #[test]
+    fn a_thumb_that_rolls_still_holds() {
+        let mut gesture = Gesture::default();
+        gesture.down(VIDEO, MIDDLE, 1.0);
+        assert_eq!(gesture.moved(VIDEO, MIDDLE + vec2(13.0, 18.0)), None);
+        assert_eq!(gesture.tick(1.41), Some(Out::Fast(true)), "a plain hold");
+        gesture.up(2.0);
+        tap(&mut gesture, RIGHT, 5.0);
+        gesture.down(VIDEO, RIGHT + vec2(-30.0, 20.0), 5.2);
+        assert_eq!(gesture.moved(VIDEO, RIGHT + vec2(-60.0, 50.0)), None);
+        assert_eq!(gesture.tick(5.46), Some(Out::Fast(true)), "a second tap");
+    }
+
+    #[test]
+    fn two_taps_across_the_middle_belong_together() {
+        let mut gesture = Gesture::default();
+        tap(&mut gesture, MIDDLE - vec2(20.0, 0.0), 1.0);
+        assert_eq!(gesture.down(VIDEO, MIDDLE + vec2(20.0, 0.0), 1.2), None);
+        assert_eq!(gesture.tick(1.46), Some(Out::Fast(true)));
+        assert_eq!(gesture.up(3.0), Some(Out::Fast(false)));
+        tap(&mut gesture, MIDDLE - vec2(20.0, 0.0), 5.0);
+        assert_eq!(
+            tap(&mut gesture, MIDDLE + vec2(20.0, 0.0), 5.2),
+            [Out::Skip {
+                forward: false,
+                taps: 1
+            }],
+            "the first one says which way"
+        );
+    }
+
+    #[test]
+    fn a_finger_the_glass_lost_goes_on() {
+        let mut gesture = Gesture::default();
+        gesture.down(VIDEO, MIDDLE, 1.0);
+        gesture.tick(1.41);
+        gesture.moved(VIDEO, RIGHT);
+        assert_eq!(gesture.up(3.0), Some(Out::Fast(false)));
+        assert_eq!(gesture.down(VIDEO, RIGHT + vec2(20.0, 0.0), 3.1), None);
+        assert_eq!(gesture.tick(3.19), Some(Out::Fast(true)));
+        assert!(gesture.fast());
+        assert_eq!(gesture.up(4.0), Some(Out::Fast(false)));
+        assert_eq!(tap(&mut gesture, RIGHT, 4.1), [], "a tap stays a tap");
+        assert_eq!(gesture.tick(5.0), Some(Out::Tap));
+        gesture.down(VIDEO, RIGHT, 6.0);
+        assert_eq!(gesture.tick(6.2), None, "later it is a new hold");
     }
 
     #[test]
