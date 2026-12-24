@@ -177,13 +177,13 @@ opt-level = 0
 # (a window Hyprland hides never blocks in a vsync swap), plus the clipboard
 # and accessibility fixes listed in those projects' Cargo.toml. Move all of
 # them together with the sibling apps.
-ecolor = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-eframe = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-emath = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-epaint = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
+ecolor = { path = "../egui-tablet/crates/ecolor" }
+eframe = { path = "../egui-tablet/crates/eframe" }
+egui = { path = "../egui-tablet/crates/egui" }
+egui-winit = { path = "../egui-tablet/crates/egui-winit" }
+egui_extras = { path = "../egui-tablet/crates/egui_extras" }
+egui_glow = { path = "../egui-tablet/crates/egui_glow" }
+emath = { path = "../egui-tablet/crates/emath" }
+epaint = { path = "../egui-tablet/crates/epaint" }
+epaint_default_fonts = { path = "../egui-tablet/crates/epaint_default_fonts" }
 winit = { git = "https://github.com/crmne/winit", rev = "59ebfb727b8c83fcd28f8ca59c3733e32b4b4e9b" }

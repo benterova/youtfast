@@ -110,7 +110,13 @@ impl App {
                 self.with_player(|player| player.set_waits_for_data(true));
             }
         }
+        if let Some(player) = &mut self.player
+            && let Err(error) = player.set_coarse_position(true)
+        {
+            log::warn!("mpv: {error}");
+        }
         self.session.keep_awake(tick.awake);
+        eframe::set_self_paced(tick.awake && !out_of_sight);
         // The interface that ends a hold is not drawn now.
         if (locked || out_of_sight)
             && let Some(speed) = self.state.tablet.fast.take()

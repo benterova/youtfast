@@ -170,6 +170,9 @@ pub struct Mpv {
     /// without observing them per packet/change, mpv does not wake an entire frame
     /// just to nudge the seek/cache bars.
     position_polled: bool,
+    /// The position is polled also while the picture is seen, and when it was read last.
+    coarse_position: bool,
+    position_read: Option<std::time::Instant>,
     /// [`Mpv::stop`] was called; emit [`Event::Idle`] and trim the C heap once
     /// mpv finishes tearing down any active file.
     stop_pending: bool,
@@ -376,6 +379,8 @@ impl Mpv {
             background: false,
             unseen: false,
             position_polled: false,
+            coarse_position: false,
+            position_read: None,
             stop_pending: false,
             file_started: false,
         })
@@ -483,7 +488,14 @@ impl Mpv {
     }
 
     fn polled(&self) -> bool {
-        self.audio_only || self.pip_open || self.background || self.unseen
+        self.audio_only || self.pip_open || self.background || self.unseen || self.coarse_position
+    }
+
+    /// Reads the position ten times a second instead of with every picture. mpv reports each change, so a video asked
+    /// for a frame of the interface for its picture and for its position: a slow device then loses pictures.
+    pub fn set_coarse_position(&mut self, coarse: bool) -> Result<(), Error> {
+        self.coarse_position = coarse;
+        self.set_position_polled(self.polled())
     }
 
     /// Marks this player as resting in the background warm/idle pool so
@@ -758,9 +770,20 @@ impl Mpv {
         if self.position_polled && !self.background && self.playback_events.active {
             // Also read while paused: a paused seek moves `time-pos`, and
             // nothing else reports it while the property is not observed.
-            self.status.position = self.get_double(c"time-pos").unwrap_or(0.0);
-            self.status.cached_until = self.get_double(c"demuxer-cache-time").unwrap_or(0.0);
-            if self.is_playing() {
+            let playing = self.is_playing();
+            let now = std::time::Instant::now();
+            if !playing
+                || !self.coarse_position
+                || self.unseen
+                || self
+                    .position_read
+                    .is_none_or(|at| now.duration_since(at) >= POSITION_EVERY)
+            {
+                self.position_read = Some(now);
+                self.status.position = self.get_double(c"time-pos").unwrap_or(0.0);
+                self.status.cached_until = self.get_double(c"demuxer-cache-time").unwrap_or(0.0);
+            }
+            if playing {
                 // SAFETY: the boxed context lives until Drop.
                 unsafe { &*self.wakeup }.request_repaint_after_for(
                     if self.unseen {
@@ -880,7 +903,11 @@ fn volume_text(volume: f64) -> String {
 unsafe extern "C" fn wake(context: *mut c_void) {
     // SAFETY: the pointer is the boxed context Mpv::new registered.
     let context = unsafe { &*(context as *const egui::Context) };
-    context.request_repaint_of(egui::ViewportId::ROOT);
+    // With a delay egui draws once for the request, without one twice.
+    context.request_repaint_after_for(
+        std::time::Duration::from_nanos(1),
+        egui::ViewportId::ROOT,
+    );
 }
 
 #[cfg(test)]

@@ -178,8 +178,12 @@ impl RepaintTarget {
 
     fn request(&self) {
         let viewport = *self.viewport.lock().unwrap_or_else(PoisonError::into_inner);
-        self.ctx
-            .request_repaint_of(viewport.unwrap_or(egui::ViewportId::ROOT));
+        // Not at once but after a moment: egui draws twice for a request without a delay. Each picture then took two
+        // refreshes of the screen, and a 90 Hz screen showed 45 of 60 pictures a second.
+        self.ctx.request_repaint_after_for(
+            Duration::from_nanos(1),
+            viewport.unwrap_or(egui::ViewportId::ROOT),
+        );
     }
 
     fn request_root(&self) {
