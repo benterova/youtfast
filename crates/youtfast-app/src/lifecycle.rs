@@ -150,6 +150,7 @@ impl App {
             },
             hidden_since: None,
             stuck: Default::default(),
+            pace: Default::default(),
             notice_since: None,
             catching_up: None,
             stats_at: None,

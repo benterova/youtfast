@@ -218,13 +218,49 @@ impl App {
             let seconds = std::env::var("YOUTFAST_STATS").ok()?.parse().ok()?;
             Duration::try_from_secs_f64(seconds).ok()
         });
+        if EVERY.is_none() {
+            return;
+        }
+        self.pace.drawn(now);
         if let Some(every) = *EVERY
             && self.stats_at.is_none_or(|at| now.duration_since(at) >= every)
             && let Some(player) = &self.player
         {
             self.stats_at = Some(now);
-            eprintln!("youtfast-stats {}", player.stats());
+            eprintln!("youtfast-stats {} {}", player.stats(), self.pace.take());
         }
+    }
+}
+
+/// How evenly the page is drawn, for the measurements.
+#[derive(Default)]
+pub(crate) struct Pace {
+    last: Option<Instant>,
+    gaps: Vec<Duration>,
+}
+
+impl Pace {
+    fn drawn(&mut self, now: Instant) {
+        if let Some(last) = self.last.replace(now) {
+            self.gaps.push(now.duration_since(last));
+        }
+    }
+
+    /// Times drawn since the last call, and the middle, 95th percentile and longest wait between two, in ms.
+    fn take(&mut self) -> String {
+        let mut gaps = std::mem::take(&mut self.gaps);
+        gaps.sort();
+        let at = |part: usize| {
+            let index = (gaps.len() * part / 100).min(gaps.len().saturating_sub(1));
+            gaps.get(index).map_or(0.0, |gap| gap.as_secs_f64() * 1000.0)
+        };
+        format!(
+            "drawn={} gap={:.1} gap95={:.1} gapmax={:.1}",
+            gaps.len(),
+            at(50),
+            at(95),
+            at(100)
+        )
     }
 }
 
@@ -251,6 +287,17 @@ fn playing(state: &State, player: Option<&Mpv>) -> (bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pace_is_told_once() {
+        let mut pace = Pace::default();
+        let start = Instant::now();
+        for ms in [0, 10, 20, 60] {
+            pace.drawn(start + Duration::from_millis(ms));
+        }
+        assert_eq!(pace.take(), "drawn=3 gap=10.0 gap95=40.0 gapmax=40.0");
+        assert_eq!(pace.take(), "drawn=0 gap=0.0 gap95=0.0 gapmax=0.0");
+    }
 
     #[test]
     fn a_window_that_stays_full_screen_is_asked_again_until_it_leaves() {

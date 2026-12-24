@@ -163,6 +163,7 @@ pub struct App {
     /// Since when the window has been out of sight.
     hidden_since: Option<Instant>,
     stuck: tablet::Stuck,
+    pace: tablet::Pace,
     /// The notice on the screen, and since when.
     notice_since: Option<(String, Instant)>,
     /// Until when the sound does not wait for pictures that start again.

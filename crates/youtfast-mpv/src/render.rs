@@ -530,7 +530,7 @@ impl Inner {
                             .is_none_or(|f| new_picture(f.flags));
                     let draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
                     let read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
-                    match render.skip_render(true) {
+                    match render.skip_render(page_waits()) {
                         Ok(()) => self.frame.skipped(first),
                         Err(error) => log::warn!("mpv could not skip a frame: {error}"),
                     }
@@ -593,7 +593,7 @@ impl Inner {
                     h: height,
                     internal_format: 0,
                 };
-                if render.render(destination, frame_due).is_ok() {
+                if render.render(destination, frame_due && page_waits()).is_ok() {
                     if let Some(old) = self.target.take() {
                         old.delete(gl);
                     }
@@ -636,7 +636,7 @@ impl Inner {
                     h: target.height,
                     internal_format: glow::RGBA8 as c_int,
                 };
-                match render.render(destination, frame_due) {
+                match render.render(destination, frame_due && page_waits()) {
                     Ok(()) => self
                         .frame
                         .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags))),
@@ -689,6 +689,14 @@ impl Inner {
             restore(gl, previous_draw, previous_read);
         }
     }
+}
+
+/// Whether drawing a picture waits until it is due. While it waits the whole page stands still, so scrolling would only move
+/// as often as the video has pictures. Off; `YOUTFAST_PAGE_WAITS=1` brings it back to compare.
+pub(crate) fn page_waits() -> bool {
+    static WAITS: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("YOUTFAST_PAGE_WAITS").is_some());
+    *WAITS
 }
 
 /// The size of the pictures mpv draws, in pixels: that of the place on the screen, or `held` points.

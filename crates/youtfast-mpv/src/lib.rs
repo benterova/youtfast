@@ -211,12 +211,18 @@ impl Mpv {
         let volume = volume.clamp(0.0, 100.0);
         let initial_volume = volume_text(volume);
         let decoder = std::env::var("YOUTFAST_HWDEC").ok();
-        let options: [(&CStr, &str); 27] = [
+        let options: [(&CStr, &str); 28] = [
             (c"vo", "libmpv"),
             (c"hwdec", formats::decoder(decoder.as_deref())),
             (c"hwdec-codecs", "h264,hevc,vp9"),
             // Late pictures are dropped before they cost decoding.
             (c"framedrop", "decoder+vo"),
+            // Pictures come when they are due, not 50 ms early: the thread that draws them also draws the page, and
+            // must not wait for them. See `render::page_waits`.
+            (
+                c"video-timing-offset",
+                if render::page_waits() { "0.05" } else { "0" },
+            ),
             // What mpv's "fast" profile sets: the GPU's own bilinear scaling in one pass. The default filters cost a
             // small GPU several passes for every picture.
             (c"scale", "bilinear"),
