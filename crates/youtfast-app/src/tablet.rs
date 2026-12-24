@@ -7,6 +7,8 @@ use super::{App, Duration, Instant, Mpv, State};
 
 /// How long the window stays hidden before the pictures stop. The overview and a rotation hide it for a moment.
 const HIDDEN_FOR: Duration = Duration::from_secs(2);
+/// How long the sound does not wait for the pictures after they start again.
+const CATCH_UP_FOR: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Default)]
 pub struct Tablet {
@@ -77,16 +79,30 @@ impl App {
         let tick = tick(self.state.tablet.locked, locked, hidden, playing, picture);
         self.state.tablet.locked = locked;
         if tick.pause {
+            eprintln!("youtfast: paused, the screen locked");
             self.with_player(|player| player.set_paused(true));
         }
         if let Some(player) = &mut self.player
             && player.unseen() != tick.unseen
         {
-            if let Err(error) = player.set_unseen(tick.unseen) {
+            // The pictures have to be fetched again; the sound, which is there already, goes on meanwhile.
+            self.catching_up = (!tick.unseen).then_some(now + CATCH_UP_FOR);
+            if let Err(error) = player
+                .set_waits_for_data(tick.unseen)
+                .and_then(|()| player.set_unseen(tick.unseen))
+            {
                 log::warn!("mpv: {error}");
             }
             if !tick.unseen {
                 self.resume_loaded_picture();
+            }
+        }
+        if let Some(until) = self.catching_up {
+            if now < until {
+                ctx.request_repaint_after(until - now);
+            } else {
+                self.catching_up = None;
+                self.with_player(|player| player.set_waits_for_data(true));
             }
         }
         self.session.keep_awake(tick.awake);

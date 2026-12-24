@@ -228,10 +228,18 @@ fn session_option(browser: &str) -> String {
 /// own choice of clients gets on the second try.
 const QUICK_CLIENT: &str = "visionos";
 
-/// The per-file option that keeps yt-dlp to [`QUICK_CLIENT`].
+/// As [`super::STREAM_OPTIONS`], but a refused stream is tried again only once, a second later: this client's streams are
+/// open at once or never, and then the second try with all clients should not come 11 seconds late.
+const QUICK_STREAM_OPTIONS: &str = "reconnect=1,reconnect_on_http_error=403,reconnect_delay_max=1";
+
+/// The per-file options that keep yt-dlp to [`QUICK_CLIENT`].
 fn quick_option() -> String {
     let value = format!("extractor-args=youtube:player_client={QUICK_CLIENT}");
-    format!("ytdl-raw-options-append=%{}%{value}", value.len())
+    format!(
+        "ytdl-raw-options-append=%{}%{value},stream-lavf-o=%{}%{QUICK_STREAM_OPTIONS}",
+        value.len(),
+        QUICK_STREAM_OPTIONS.len()
+    )
 }
 
 /// Formats per-file `loadfile` options for a direct stream load, length-quoting

@@ -136,7 +136,10 @@ impl MediaControls {
 fn effect(command: &np::Command, state: &State) -> Option<Effect> {
     let action = match command {
         np::Command::Play => Action::SetPaused(false),
-        np::Command::Pause | np::Command::Stop => Action::SetPaused(true),
+        np::Command::Pause | np::Command::Stop => {
+            eprintln!("youtfast: paused from outside the app");
+            Action::SetPaused(true)
+        }
         np::Command::PlayPause => Action::TogglePause,
         np::Command::Next => Action::PlayNext,
         np::Command::Previous => Action::PlayPrevious,

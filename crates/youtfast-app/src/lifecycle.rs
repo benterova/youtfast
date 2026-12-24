@@ -149,6 +149,7 @@ impl App {
                 youtfast_desktop::session::Session::start(move || ctx.request_repaint())
             },
             hidden_since: None,
+            catching_up: None,
             stats_at: None,
             fonts,
             _instance: guard,

@@ -162,6 +162,8 @@ pub struct App {
     session: youtfast_desktop::session::Session,
     /// Since when the window has been out of sight.
     hidden_since: Option<Instant>,
+    /// Until when the sound does not wait for pictures that start again.
+    catching_up: Option<Instant>,
     stats_at: Option<Instant>,
     /// The installed fonts for other scripts, until they are in.
     fonts: Option<theme::SystemFonts>,

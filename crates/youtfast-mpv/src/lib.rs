@@ -453,6 +453,11 @@ impl Mpv {
         self.set_position_polled(self.polled())
     }
 
+    /// Whether playback stops to wait when the data of a stream runs out.
+    pub fn set_waits_for_data(&self, waits: bool) -> Result<(), Error> {
+        self.set_property("cache-pause", if waits { "yes" } else { "no" })
+    }
+
     /// Stops decoding pictures while the window is hidden or the screen is
     /// locked, and starts again after. The sound goes on.
     pub fn set_unseen(&mut self, unseen: bool) -> Result<(), Error> {
