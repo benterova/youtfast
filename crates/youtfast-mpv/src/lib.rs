@@ -246,6 +246,13 @@ impl Mpv {
             (c"demuxer-hysteresis-secs", "30"),
             (c"volume", &initial_volume),
         ];
+        // For tests: mpv's own detailed log. It names the streams' addresses, so it is never on by default.
+        if let Ok(path) = std::env::var("YOUTFAST_MPV_LOG")
+            && let Ok(path) = CString::new(path)
+        {
+            // SAFETY: valid handle and NUL-terminated strings.
+            unsafe { ffi::mpv_set_option_string(handle.ptr(), c"log-file".as_ptr(), path.as_ptr()) };
+        }
         for (name, value) in options {
             let value = CString::new(value).expect("option values have no NUL");
             // SAFETY: valid handle and NUL-terminated strings.
@@ -537,6 +544,9 @@ impl Mpv {
             ("position", "time-pos"),
             ("speed", "speed"),
             ("paused", "pause"),
+            ("avsync", "avsync"),
+            ("ahead", "demuxer-cache-duration"),
+            ("waiting", "paused-for-cache"),
         ]
         .map(|(name, property)| {
             let value = self.get_property(property);

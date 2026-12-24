@@ -5,8 +5,13 @@ use std::sync::LazyLock;
 
 use super::{App, Duration, Instant, Mpv, State};
 
-/// How long the window stays hidden before the pictures stop. The overview and a rotation hide it for a moment.
-const HIDDEN_FOR: Duration = Duration::from_secs(2);
+/// How long the window stays hidden before the pictures stop. A look at another application costs less than fetching them
+/// again: a decoder hardly faster than 60 pictures a second then takes long to catch up with the sound.
+/// `YOUTFAST_HIDDEN_FOR` sets other seconds, for tests.
+static HIDDEN_FOR: LazyLock<Duration> = LazyLock::new(|| {
+    let seconds = std::env::var("YOUTFAST_HIDDEN_FOR").ok();
+    Duration::from_secs(seconds.and_then(|s| s.parse().ok()).unwrap_or(30))
+});
 /// How long the sound does not wait for the pictures after they start again.
 const CATCH_UP_FOR: Duration = Duration::from_secs(15);
 
@@ -65,10 +70,10 @@ impl App {
         let hidden = if out_of_sight {
             let since = *self.hidden_since.get_or_insert(now);
             let waited = now.duration_since(since);
-            if waited < HIDDEN_FOR {
-                ctx.request_repaint_after(HIDDEN_FOR - waited);
+            if waited < *HIDDEN_FOR {
+                ctx.request_repaint_after(*HIDDEN_FOR - waited);
             }
-            waited >= HIDDEN_FOR
+            waited >= *HIDDEN_FOR
         } else {
             self.hidden_since = None;
             false
