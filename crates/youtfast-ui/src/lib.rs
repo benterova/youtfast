@@ -21,6 +21,7 @@ mod keys;
 pub use player::release_speed_hold;
 mod channel;
 mod library;
+mod motion;
 mod notifications;
 mod palette;
 mod player;

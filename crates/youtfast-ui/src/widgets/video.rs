@@ -147,13 +147,22 @@ pub(crate) fn thumbnail(
     if !ui.is_rect_visible(rect) {
         return;
     }
+    LAST_THUMBNAIL.set(rect);
     let thumb_r = style_spec(ui).thumb_radius;
     let radius = CornerRadius::same(thumb_r);
     ui.painter().rect_filled(rect, radius, palette.surface);
-    video_thumbnail(ui, state, video)
-        .fit_to_exact_size(rect.size())
-        .corner_radius(radius)
-        .paint_at(ui, rect);
+    let mut image = video_thumbnail(ui, state, video).fit_to_exact_size(rect.size());
+    if crate::tablet::on(ui.ctx()) {
+        let ready = matches!(
+            image.load_for_size(ui.ctx(), rect.size()),
+            Ok(egui::load::TexturePoll::Ready { .. })
+        );
+        let part = crate::motion::arrival(ui.ctx(), Id::new(&video.id), ready);
+        if ready && part < 1.0 {
+            image = image.tint(Color32::WHITE.gamma_multiply(part));
+        }
+    }
+    image.corner_radius(radius).paint_at(ui, rect);
     let hairline = thumbnail_hairline(palette);
     ui.painter().rect_stroke(
         rect,
@@ -197,6 +206,13 @@ thread_local! {
     /// rects directly to [`video_interactions`] without locking `ctx.data`.
     static LAST_LINK_RECTS: std::cell::Cell<(Id, Option<Rect>, Option<Rect>)> =
         const { std::cell::Cell::new((Id::NULL, None, None)) };
+    /// Where the most recent thumbnail was drawn, for [`video_interactions_at`], which follows its card.
+    static LAST_THUMBNAIL: std::cell::Cell<Rect> = const { std::cell::Cell::new(Rect::NOTHING) };
+}
+
+/// The last thumbnail, if it lies in the card `card`.
+fn thumbnail_in(card: Rect) -> Option<Rect> {
+    Some(LAST_THUMBNAIL.get()).filter(|rect| card.expand(8.0).contains_rect(*rect))
 }
 
 fn record_link_rects(id: Id, channel_rect: Option<Rect>, avatar_rect: Option<Rect>) {

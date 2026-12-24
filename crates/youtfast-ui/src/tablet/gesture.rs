@@ -3,7 +3,7 @@
 //!
 //! As in YouTube's own app: one tap shows or hides the controls. Two taps on a half of the video skip, and further taps
 //! there add to it. No tap pauses; the button does. The second tap held, or a plain hold, plays fast until the finger
-//! lifts. Up and down change the size, across seeks.
+//! lifts. Up and down take the video along, across seeks.
 //!
 //! A thumb that holds is never quite still, and the glass loses it at times. So a hold allows for more movement than a
 //! tap would, and a finger that comes back at once goes on playing fast.
@@ -27,9 +27,6 @@ const CHAIN: f64 = 0.65;
 /// How long the second tap is held before it plays fast, and a first one.
 const HOLD_SECOND: f64 = 0.25;
 const HOLD: f64 = 0.4;
-/// How far up or down counts.
-const SWIPE: f32 = 60.0;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone {
     Left,
@@ -47,8 +44,13 @@ pub enum Out {
     },
     /// Play fast, or as before.
     Fast(bool),
-    Up,
-    Down,
+    /// The finger moves the video up or down and is this far from where that began.
+    Pull(f32),
+    /// It lifted: go on as it moved, or back if it was taken away (`None`). A quick pull has its mean speed here, in
+    /// points a second, any other 0: egui needs three frames to tell a speed, and slow frames leave it fewer.
+    PullEnd {
+        quick: Option<f32>,
+    },
     /// The finger seeks and is this part of the width from where it came down.
     Scrub(f32),
     /// It lifted: go there, or stay if it was taken away.
@@ -62,7 +64,7 @@ enum Doing {
     /// Not clear yet.
     Waiting,
     Fast,
-    Vertical,
+    Pull,
     Scrub,
     /// Nothing more until the finger lifts.
     Done,
@@ -72,6 +74,8 @@ enum Doing {
 struct Press {
     from: Pos2,
     last: Pos2,
+    /// How far down it was when it began to pull the video.
+    start: f32,
     at: f64,
     zone: Zone,
     /// It follows a tap at the same place.
@@ -138,6 +142,7 @@ impl Gesture {
         self.press = Some(Press {
             from: at,
             last: at,
+            start: 0.0,
             at: now,
             zone,
             second: second || back,
@@ -173,17 +178,17 @@ impl Gesture {
             press.doing = if press.edge {
                 Doing::Done
             } else if way.y.abs() > way.x.abs() {
-                Doing::Vertical
+                Doing::Pull
             } else {
                 Doing::Scrub
             };
+            press.start = slop.copysign(way.y);
             self.taps = None;
         }
         match press.doing {
-            Doing::Vertical if way.y.abs() >= SWIPE => {
-                press.doing = Doing::Done;
-                Some(if way.y < 0.0 { Out::Up } else { Out::Down })
-            }
+            // From where it was clear on, so that the video does not jump to the finger. The video may be turned back
+            // through there, and then goes the other way.
+            Doing::Pull => Some(Out::Pull(way.y - press.start)),
             Doing::Scrub => Some(Out::Scrub(way.x / video.width().max(1.0))),
             _ => None,
         }
@@ -199,7 +204,11 @@ impl Gesture {
                 return late.is_none().then_some(Out::Fast(false));
             }
             Doing::Scrub => return Some(Out::ScrubEnd { go: true }),
-            Doing::Vertical | Doing::Done => return None,
+            Doing::Pull => {
+                let quick = crate::motion::quick(press.last - press.from, now - press.at).y;
+                return Some(Out::PullEnd { quick: Some(quick) });
+            }
+            Doing::Done => return None,
             Doing::Waiting => {}
         }
         let count = self.taps.map_or(0, |taps| taps.count) + 1;
@@ -222,6 +231,7 @@ impl Gesture {
         match self.press.take()?.doing {
             Doing::Fast => Some(Out::Fast(false)),
             Doing::Scrub => Some(Out::ScrubEnd { go: false }),
+            Doing::Pull => Some(Out::PullEnd { quick: None }),
             _ => None,
         }
     }
@@ -453,19 +463,53 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_count_once() {
-        for (way, out) in [(-1.0, Out::Up), (1.0, Out::Down)] {
+    fn up_and_down_take_the_video_along() {
+        for way in [-1.0, 1.0] {
             let mut gesture = Gesture::default();
             gesture.down(VIDEO, MIDDLE, 1.0);
-            assert_eq!(gesture.moved(VIDEO, MIDDLE + vec2(5.0, 30.0 * way)), None);
-            assert_eq!(
-                gesture.moved(VIDEO, MIDDLE + vec2(5.0, 70.0 * way)),
-                Some(out)
-            );
-            assert_eq!(gesture.moved(VIDEO, MIDDLE + vec2(5.0, 170.0 * way)), None);
+            let to = |y: f32| MIDDLE + vec2(5.0, y * way);
+            assert_eq!(gesture.moved(VIDEO, to(20.0)), None, "a wobble");
+            assert_eq!(gesture.moved(VIDEO, to(30.0)), Some(Out::Pull(6.0 * way)));
+            assert_eq!(gesture.moved(VIDEO, to(170.0)), Some(Out::Pull(146.0 * way)));
             assert_eq!(gesture.tick(3.0), None, "a movement is no hold");
-            assert_eq!(gesture.up(3.1), None);
+            assert_eq!(gesture.moved(VIDEO, to(0.0)), Some(Out::Pull(-24.0 * way)), "and back");
+            assert_eq!(gesture.up(3.1), Some(Out::PullEnd { quick: Some(0.0) }));
+            assert_eq!(gesture.tick(9.0), None, "no tap comes after it");
         }
+    }
+
+    #[test]
+    fn a_quick_pull_has_a_speed_however_few_frames_saw_it() {
+        let mut gesture = Gesture::default();
+        gesture.down(VIDEO, MIDDLE, 1.0);
+        gesture.moved(VIDEO, MIDDLE - vec2(0.0, 140.0));
+        let Some(Out::PullEnd { quick: Some(speed) }) = gesture.up(1.112) else {
+            panic!("a pull ends as one");
+        };
+        assert!((speed + 1250.0).abs() < 1.0, "{speed}");
+    }
+
+    #[test]
+    fn a_lost_finger_ends_a_pull_without_going_on() {
+        let mut gesture = Gesture::default();
+        gesture.down(VIDEO, MIDDLE, 1.0);
+        gesture.moved(VIDEO, MIDDLE + vec2(0.0, 90.0));
+        assert_eq!(gesture.cancel(), Some(Out::PullEnd { quick: None }));
+    }
+
+    #[test]
+    fn a_held_finger_that_wobbles_never_pulls_and_fast_playback_stays_a_hold() {
+        let mut gesture = Gesture::default();
+        gesture.down(VIDEO, MIDDLE, 1.0);
+        for (step, y) in [12.0, 23.0, -20.0].into_iter().enumerate() {
+            assert_eq!(gesture.moved(VIDEO, MIDDLE + vec2(0.0, y)), None, "{step}");
+        }
+        assert_eq!(gesture.tick(1.5), Some(Out::Fast(true)));
+        for y in [30.0, 200.0, -200.0] {
+            assert_eq!(gesture.moved(VIDEO, MIDDLE + vec2(0.0, y)), None);
+            assert_eq!(gesture.moved(VIDEO, MIDDLE + vec2(y, 0.0)), None);
+        }
+        assert_eq!(gesture.up(4.0), Some(Out::Fast(false)));
     }
 
     #[test]

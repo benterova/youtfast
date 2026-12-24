@@ -92,6 +92,10 @@ pub(super) struct PictureContent<'a> {
     pub player_error: Option<&'a str>,
     pub retry_hint: Option<&'a str>,
     pub demo_synthetic_images: bool,
+    /// The size of the pictures while the video moves: [`VideoSurface::paint_held`].
+    pub held: Option<egui::Vec2>,
+    /// The still picture over a video that has none of its own yet, and how much of it is left.
+    pub poster: Option<(egui::Image<'static>, f32)>,
 }
 
 pub(crate) fn picture_rounded(
@@ -101,6 +105,33 @@ pub(crate) fn picture_rounded(
     state: &State,
     status: Option<&Status>,
     surface: Option<&VideoSurface>,
+) {
+    picture_held(ui, rect, radius, state, status, surface, None);
+}
+
+/// The still picture of the video that opens, until its first frame lies under it.
+fn poster(
+    ui: &Ui,
+    state: &State,
+    surface: Option<&VideoSurface>,
+) -> Option<(egui::Image<'static>, f32)> {
+    let video = state.watching.as_ref().filter(|_| state.tablet.on)?;
+    let waiting = surface?.waiting_for_frame();
+    let id = egui::Id::new("tablet-poster");
+    let gone = crate::motion::since_change(ui.ctx(), id, waiting, crate::motion::IN);
+    let left = if waiting { 1.0 } else { 1.0 - gone };
+    (left > 0.0).then(|| (crate::widgets::video_thumbnail(ui, state, video), left))
+}
+
+/// The picture of a video on the move, `held` at one size while its place changes.
+pub(crate) fn picture_held(
+    ui: &mut Ui,
+    rect: Rect,
+    radius: CornerRadius,
+    state: &State,
+    status: Option<&Status>,
+    surface: Option<&VideoSurface>,
+    held: Option<egui::Vec2>,
 ) {
     let thumbnail = state
         .watching
@@ -136,6 +167,8 @@ pub(crate) fn picture_rounded(
             player_error: state.player_error.as_deref(),
             retry_hint: retry_hint.as_deref(),
             demo_synthetic_images,
+            held,
+            poster: poster(ui, state, surface),
         },
         status.map(PictureStatus::from).as_ref(),
         surface,
@@ -183,13 +216,26 @@ pub(super) fn picture_content(
         }
     } else if content.player_error.is_none() {
         if let Some(surface) = surface {
-            surface.paint(ui, rect);
+            // Bars at the sides are not part of a held picture: its shape stays while that of its place changes.
+            let place = match content.held {
+                Some(size) => crate::tablet::journey::fit(rect, size.x / size.y.max(1.0)),
+                None => rect,
+            };
+            surface.paint_held(ui, place, content.held);
         }
         if cfg!(feature = "demo") && surface.is_none() && content.demo_synthetic_images {
             youtfast_app::images::remote(ui, "demo")
                 .fit_to_exact_size(rect.size())
                 .corner_radius(radius)
                 .paint_at(ui, rect);
+        }
+        if let Some((image, left)) = content.poster {
+            let place = crate::tablet::journey::fit(rect, 16.0 / 9.0);
+            image
+                .fit_to_exact_size(place.size())
+                .corner_radius(radius)
+                .tint(Color32::WHITE.gamma_multiply(left))
+                .paint_at(ui, place);
         }
     }
     if let Some(error) = content.player_error {

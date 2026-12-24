@@ -33,7 +33,7 @@ pub(crate) fn show_tablet(
         return;
     };
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(state.palette.window))
+        .frame(egui::Frame::new())
         .show(ui, |ui| {
             let window = ui.max_rect();
             let place = layout::watch(window, state.settings.theater);
@@ -100,7 +100,7 @@ pub(crate) fn fullscreen_tablet(
     actions: &mut Vec<Action>,
 ) {
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(egui::Color32::BLACK))
+        .frame(egui::Frame::new())
         .show(ui, |ui| {
             let rect = ui.max_rect();
             player::player_tablet(ui, rect, state, status, surface, true, actions);

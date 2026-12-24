@@ -113,6 +113,8 @@ fn show_pip_contents(
             player_error: snapshot.player_error.as_deref(),
             retry_hint: None,
             demo_synthetic_images: snapshot.demo_synthetic_images,
+            held: None,
+            poster: None,
         },
         status,
         surface,

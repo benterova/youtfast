@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use super::{App, Duration, Instant, Mpv, State};
+use super::{App, Duration, Instant, Mpv, State, View};
 
 /// How long the window stays hidden before the pictures stop. A look at another application costs less than fetching them
 /// again: a decoder hardly faster than 60 pictures a second then takes long to catch up with the sound.
@@ -28,6 +28,9 @@ pub struct Tablet {
     /// The pages that do not fit in the bottom bar are listed.
     pub more: bool,
     pub locked: bool,
+    /// The page that is under the watch page, if its content is the one at hand: it shows while the video is pulled
+    /// down.
+    pub under: Option<View>,
 }
 
 impl Tablet {

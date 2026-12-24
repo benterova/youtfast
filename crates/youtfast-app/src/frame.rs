@@ -117,6 +117,7 @@ impl eframe::App for App {
         let mut actions = Vec::new();
         self.state.can_go_back = !self.back.is_empty();
         self.state.can_go_forward = !self.forward.is_empty();
+        self.state.tablet.under = self.view_under_watch();
         let status = self.player.as_ref().map(Mpv::status);
         (self.views)(
             ui,

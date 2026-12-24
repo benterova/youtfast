@@ -289,6 +289,9 @@ pub fn video_interactions_at(
     }
     crate::results::video_menu(response, state, video, actions);
     if response.clicked() && !handled {
+        if let Some(rect) = super::thumbnail_in(response.rect) {
+            crate::tablet::journey::tapped(ui.ctx(), &video.id, rect);
+        }
         actions.push(if ui.input(|i| i.modifiers.command) {
             Action::OpenVideoTab(video.clone())
         } else {

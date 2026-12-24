@@ -70,6 +70,11 @@ impl Location {
             replaced_by: None,
         }
     }
+    /// Whether `s` still holds the content of this page.
+    fn still_loaded(&self, s: &State) -> bool {
+        self.page == s.page && self.search_query == s.search_query && self.source == s.source
+    }
+
     /// Whether going back here would play `id` on the watch page.
     fn plays(&self, id: &str) -> bool {
         self.video() == Some(id)
@@ -262,6 +267,19 @@ impl App {
         push_bounded(&mut self.back, location);
         self.forward.clear();
     }
+    /// The page [`Self::leave_watch`] goes to, if what the state holds is its content.
+    pub(super) fn view_under_watch(&self) -> Option<View> {
+        if self.state.view != View::Watch {
+            return None;
+        }
+        match page_under_watch(&self.back) {
+            Some(page) => self.back[page]
+                .still_loaded(&self.state)
+                .then_some(self.back[page].view),
+            None => Some(View::Home),
+        }
+    }
+
     /// Leaves the watch page for the page it was opened from, past the
     /// videos opened over one another there, which Back would replay.
     pub(super) fn leave_watch(&mut self, ctx: &egui::Context) {

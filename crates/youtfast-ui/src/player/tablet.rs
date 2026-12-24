@@ -16,7 +16,9 @@ use super::controls::{chapter_at, seek_bar};
 use super::surface::{on_video_style, picture};
 use super::{menu, overlays};
 use crate::tablet::TARGET;
+use crate::motion::{Change, Mark};
 use crate::tablet::gesture::{Gesture, Out, reach};
+use crate::tablet::journey::{self, Landing};
 use crate::widgets;
 
 /// How long the controls stay while a video plays.
@@ -72,7 +74,6 @@ fn follow(
     response: &egui::Response,
     state: &mut State,
     status: &Status,
-    full: bool,
     finger: &mut Finger,
     actions: &mut Vec<Action>,
 ) {
@@ -176,13 +177,29 @@ fn follow(
                     actions.push(Action::SetTemporarySpeed(speed));
                 }
             }
-            Out::Up => {
-                if !full {
-                    actions.push(Action::ToggleFullscreen);
+            Out::Pull(by) => {
+                let y = start.or(at).unwrap_or(rect.center()).y;
+                journey::update(ui.ctx(), |journey| {
+                    if !journey.pulled() {
+                        journey.grab(y);
+                    }
+                    journey.follow(by);
+                });
+                journey::again_from_here(ui.ctx());
+            }
+            Out::PullEnd { quick } => {
+                let seen = ui.input(|input| input.pointer.velocity().y);
+                // The faster of the two: a slow frame hides speed, it never adds any.
+                let speed = quick.map(|quick| if quick.abs() > seen.abs() { quick } else { seen });
+                let landing = journey::update(ui.ctx(), |journey| journey.release(speed));
+                journey::again_from_here(ui.ctx());
+                match landing {
+                    Landing::Back => {}
+                    Landing::Mini => minimise(state, actions),
+                    Landing::Full => actions.push(Action::ToggleFullscreen),
+                    Landing::Page => actions.push(Action::ExitFullscreen),
                 }
             }
-            Out::Down if full => actions.push(Action::ExitFullscreen),
-            Out::Down => minimise(state, actions),
             Out::Scrub(part) => {
                 if timeline {
                     let from = *finger.scrub_from.get_or_insert(status.position);
@@ -232,11 +249,58 @@ pub(crate) fn player_tablet(
     } else {
         Sense::click_and_drag()
     };
-    let response = ui.interact(rect, Id::new("tablet-video"), sense);
-    picture(ui, rect, state, status, surface);
-    let Some(status) = status else {
-        return;
+    let from = Mark::new(ui);
+    let way = journey::update(ui.ctx(), |journey| {
+        if !full {
+            journey.laid_out(rect);
+        }
+        journey.clone()
+    });
+    // On its way the video is where it is seen; `tablet::show` paints it there, over everything.
+    let place = if way.apart {
+        way.shown(aspect(status)).0
+    } else {
+        rect
     };
+    let response = ui.interact(place, Id::new("tablet-video"), sense);
+    if !way.apart {
+        picture(ui, rect, state, status, surface);
+    }
+    let over = Mark::new(ui);
+    if let Some(status) = status {
+        over_video(ui, rect, state, status, full, away, &response, actions);
+    }
+    let shapes = way.apart.then(|| over.copy(ui.ctx()));
+    if way.apart {
+        over.change(ui.ctx(), &Change::fade(0.0));
+    }
+    let to = Mark::new(ui);
+    journey::update(ui.ctx(), |journey| {
+        journey.over = shapes;
+        journey.player = (from.index(), to.index());
+    });
+}
+
+/// Width by height of the picture.
+pub(crate) fn aspect(status: Option<&Status>) -> f32 {
+    let known = status.map(|status| status.video_aspect as f32);
+    known
+        .filter(|aspect| aspect.is_finite() && *aspect > 0.1)
+        .unwrap_or(16.0 / 9.0)
+}
+
+/// What the finger does, and everything over the picture.
+#[allow(clippy::too_many_arguments)]
+fn over_video(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &mut State,
+    status: &Status,
+    full: bool,
+    away: bool,
+    response: &egui::Response,
+    actions: &mut Vec<Action>,
+) {
     let mut finger = ui
         .ctx()
         .data(|data| data.get_temp::<Finger>(finger_id()))
@@ -268,7 +332,7 @@ pub(crate) fn player_tablet(
         // Nor does the same finger, once it has brought the video back.
         finger.spent |= ui.input(|input| input.pointer.any_down());
     } else if state.autoplay.is_none() {
-        follow(ui, &response, state, status, full, &mut finger, actions);
+        follow(ui, response, state, status, &mut finger, actions);
     }
     notes(ui, rect, state, status, &mut finger, actions);
     let scrubbing = finger.scrub_from.is_some();
@@ -280,7 +344,7 @@ pub(crate) fn player_tablet(
         status,
         full,
         scrubbing,
-        &response,
+        response,
         &mut finger.covered,
         actions,
     );

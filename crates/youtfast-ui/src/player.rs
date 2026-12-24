@@ -20,8 +20,8 @@ pub use mini::mini;
 pub(crate) use mini::{active_rect as mini_rect, set_active_rect as set_mini_rect};
 pub(crate) use overlays::overlay_keys;
 pub use pip::pip;
-pub(crate) use surface::{on_video_style, picture_rounded};
-pub(crate) use tablet::{player_tablet, settle};
+pub(crate) use surface::{on_video_style, picture_held};
+pub(crate) use tablet::{aspect, player_tablet, settle};
 
 use std::time::{Duration, Instant};
 
