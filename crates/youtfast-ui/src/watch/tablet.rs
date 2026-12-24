@@ -37,7 +37,13 @@ pub(crate) fn show_tablet(
         .show(ui, |ui| {
             let window = ui.max_rect();
             let place = layout::watch(window, state.settings.theater);
-            let commenting = state.tablet.comments.as_deref() == Some(watching.id.as_str());
+            // Upright, everything is under the video, which stays: there the comments open in place of the rest.
+            let Some(side) = place.side else {
+                player::player_tablet(ui, place.video, state, status, surface, false, actions);
+                part(ui, place.about, |ui| under_video(ui, state, &watching, status, actions));
+                return;
+            };
+            // As on youtube.com: the video, what is about it and all comments are one page. The suggestions stay beside it.
             if place.scrolls {
                 let page = ScrollArea::vertical()
                     .id_salt(("tablet-theatre", &watching.id))
@@ -48,57 +54,40 @@ pub(crate) fn show_tablet(
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.vertical(|ui| {
                             ui.set_width(place.about.width());
-                            inset(ui, MARGIN, |ui| {
-                                about(ui, state, &watching, status, commenting, actions);
-                            });
+                            about_and_comments(ui, state, &watching, status, actions);
                         });
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
-                            if commenting {
-                                heading(ui, state);
-                                inset(ui, MARGIN, |ui| all_comments(ui, state, actions));
-                            } else {
-                                inset(ui, NARROW, |ui| suggestions(ui, state, actions));
-                            }
+                            inset(ui, NARROW, |ui| suggestions(ui, state, actions));
                         });
                     });
                     player::player_tablet(ui, video, state, status, surface, false, actions);
                 });
                 return;
             }
-            player::player_tablet(ui, place.video, state, status, surface, false, actions);
-            let under = place.side.is_none();
-            part(ui, place.about, |ui| {
-                if under && commenting {
-                    comments_panel(ui, state, &watching, actions);
-                    return;
-                }
+            let column = Rect::from_min_max(place.video.min, pos2(place.video.right(), window.bottom()));
+            part(ui, column, |ui| {
                 let page = ScrollArea::vertical()
-                    .id_salt(("tablet-about", &watching.id))
+                    .id_salt(("tablet-page", &watching.id))
                     .auto_shrink(false);
                 page.show(ui, |ui| {
-                    inset(ui, MARGIN, |ui| {
-                        about(ui, state, &watching, status, commenting, actions);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let (video, _) = ui.allocate_exact_size(place.video.size(), Sense::hover());
+                    ui.scope(|ui| {
+                        ui.style_mut().spacing.item_spacing.y = egui::Spacing::default().item_spacing.y;
+                        about_and_comments(ui, state, &watching, status, actions);
                     });
-                    if under {
-                        inset(ui, NARROW, |ui| suggestions(ui, state, actions));
-                    }
+                    player::player_tablet(ui, video, state, status, surface, false, actions);
                 });
             });
-            if let Some(side) = place.side {
-                part(ui, side, |ui| {
-                    if commenting {
-                        comments_panel(ui, state, &watching, actions);
-                        return;
-                    }
-                    ScrollArea::vertical()
-                        .id_salt(("tablet-side", &watching.id))
-                        .auto_shrink(false)
-                        .show(ui, |ui| {
-                            inset(ui, NARROW, |ui| suggestions(ui, state, actions));
-                        });
-                });
-            }
+            part(ui, side, |ui| {
+                ScrollArea::vertical()
+                    .id_salt(("tablet-side", &watching.id))
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        inset(ui, NARROW, |ui| suggestions(ui, state, actions));
+                    });
+            });
         });
 }
 
@@ -132,19 +121,53 @@ fn inset(ui: &mut Ui, margin: f32, contents: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// The title, the channel and its actions, the description, then the card that opens the comments.
-fn about(
+/// Upright: what is about the video, the card that opens the comments, then the suggestions.
+fn under_video(
     ui: &mut Ui,
     state: &mut State,
     watching: &Video,
     status: Option<&Status>,
-    commenting: bool,
     actions: &mut Vec<Action>,
 ) {
-    details(ui, state, watching, status, actions);
-    if !commenting && comments_card(ui, state) {
-        state.tablet.comments = Some(watching.id.clone());
+    if state.tablet.comments.as_deref() == Some(watching.id.as_str()) {
+        comments_panel(ui, state, watching, actions);
+        return;
     }
+    let page = ScrollArea::vertical()
+        .id_salt(("tablet-about", &watching.id))
+        .auto_shrink(false);
+    page.show(ui, |ui| {
+        inset(ui, MARGIN, |ui| {
+            details(ui, state, watching, status, actions);
+            if comments_card(ui, state) {
+                state.tablet.comments = Some(watching.id.clone());
+            }
+        });
+        inset(ui, NARROW, |ui| suggestions(ui, state, actions));
+    });
+}
+
+/// What is about the video and, without a tap, its comments.
+fn about_and_comments(
+    ui: &mut Ui,
+    state: &mut State,
+    watching: &Video,
+    status: Option<&Status>,
+    actions: &mut Vec<Action>,
+) {
+    inset(ui, MARGIN, |ui| {
+        details(ui, state, watching, status, actions);
+        if state.details.ready().is_none() {
+            return;
+        }
+        ui.add_space(16.0);
+        let color = state.palette.text;
+        if !comments_off(state) {
+            ui.label(egui::RichText::new(comments_title(state)).font(theme::bold(18.0)).color(color));
+            ui.add_space(4.0);
+        }
+        all_comments(ui, state, actions);
+    });
 }
 
 fn comments_title(state: &State) -> String {

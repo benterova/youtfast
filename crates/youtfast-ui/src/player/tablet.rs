@@ -204,6 +204,9 @@ fn minimise(state: &mut State, actions: &mut Vec<Action>) {
     actions.push(Action::LeaveWatch);
 }
 
+/// So far may the video be scrolled and still take swipes itself.
+const AWAY: f32 = 8.0;
+
 /// The video in `rect` with everything over it.
 pub(crate) fn player_tablet(
     ui: &mut Ui,
@@ -214,7 +217,14 @@ pub(crate) fn player_tablet(
     full: bool,
     actions: &mut Vec<Action>,
 ) {
-    let response = ui.interact(rect, Id::new("tablet-video"), Sense::click_and_drag());
+    // Partly scrolled out of its page, the video leaves the finger to the page: a swipe back down shall not shrink it.
+    let away = !full && ui.clip_rect().top() - rect.top() > AWAY;
+    let sense = if away {
+        Sense::click()
+    } else {
+        Sense::click_and_drag()
+    };
+    let response = ui.interact(rect, Id::new("tablet-video"), sense);
     picture(ui, rect, state, status, surface);
     let Some(status) = status else {
         return;
@@ -243,7 +253,13 @@ pub(crate) fn player_tablet(
         state.tablet.controls = true;
     }
     finger.was_paused = status.paused;
-    if state.autoplay.is_none() {
+    if away {
+        if response.clicked() {
+            state.tablet.controls = !state.tablet.controls;
+        }
+        // Nor does the same finger, once it has brought the video back.
+        finger.spent |= ui.input(|input| input.pointer.any_down());
+    } else if state.autoplay.is_none() {
         follow(ui, &response, state, status, full, &mut finger, actions);
     }
     notes(ui, rect, state, status, &mut finger, actions);

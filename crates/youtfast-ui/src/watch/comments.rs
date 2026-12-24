@@ -79,6 +79,13 @@ fn comment_list(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                         actions.push(Action::LoadMoreComments);
                     }
                 }
+                // A finger that reaches the end gets the next page without a tap.
+                _ if state.tablet.on && state.comments_next.is_some() && may_go_on(state) => {
+                    let (end, _) = ui.allocate_exact_size(vec2(1.0, 1.0), Sense::hover());
+                    if ui.is_rect_visible(end.expand(600.0)) {
+                        actions.push(Action::LoadMoreComments);
+                    }
+                }
                 _ => {
                     if state.comments_next.is_some()
                         && crate::youtube_pause::request_button(ui, state, "Load more")
@@ -89,6 +96,14 @@ fn comment_list(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             }
         }
     }
+}
+
+/// No pause because of too many requests.
+fn may_go_on(state: &State) -> bool {
+    use youtfast_youtube::backoff::RequestIntent;
+    state
+        .youtube_requests
+        .allows(RequestIntent::Background, std::time::Instant::now())
 }
 
 /// The rows a long comment shows until "Read more".
