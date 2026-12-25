@@ -62,16 +62,22 @@ pub struct Session {
     aid: u64,
     status: Status,
     failures: u32,
+    /// What was heard is old; ask the TV before listening on.
+    ask_first: bool,
+}
+
+fn client() -> Result<reqwest::Client, Error> {
+    youtfast_youtube::innertube::http()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|_| Error::Unavailable)
 }
 
 impl Session {
     pub async fn connect(screen: &str, gate: &RequestGate) -> Result<Self, Error> {
-        let client = youtfast_youtube::innertube::http()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(12))
-            .build()
-            .map_err(|_| Error::Unavailable)?;
+        let client = client()?;
         let mut session = Self {
             base: BASE.to_owned(),
             gate: gate.clone(),
@@ -86,6 +92,7 @@ impl Session {
             aid: 0,
             status: Status::default(),
             failures: 0,
+            ask_first: false,
         };
         session.bind().await?;
         Ok(session)
@@ -292,6 +299,16 @@ impl Session {
         self.status.news = true;
     }
 
+    /// After a sleep: connections made before it may be dead without saying
+    /// so, and the TV went on. [`Self::listen`] then asks what it plays now.
+    pub(super) fn refresh(&mut self) {
+        if let Ok(client) = client() {
+            self.client = client;
+        }
+        self.failures = 0;
+        self.ask_first = true;
+    }
+
     /// Waits until the TV says something new, or `None` once it left. Safe to
     /// drop at any point: events not acknowledged come again.
     pub async fn listen(&mut self) -> Option<Playback> {
@@ -306,7 +323,19 @@ impl Session {
                 let pause = Duration::from_secs(1 << self.failures.min(5));
                 tokio::time::sleep(pause).await;
             }
-            let heard = match self.poll_once(LISTEN).await {
+            let heard = if self.ask_first {
+                // The network can take a moment to come back, so an answer
+                // that does not come counts as a failure here.
+                let asked = self.ask().await;
+                self.ask_first = asked.is_err();
+                asked.map_err(|error| match error {
+                    Error::TimedOut => Error::Failed,
+                    error => error,
+                })
+            } else {
+                self.poll_once(LISTEN).await
+            };
+            let heard = match heard {
                 Err(Error::ConnectionExpired) => match self.bind().await {
                     // The new channel only tells what changes from now on.
                     Ok(()) => self.ask().await,
@@ -534,12 +563,7 @@ pub async fn link(code: &str, gate: &RequestGate) -> Result<(String, String), Er
     if code.len() != 12 || !code.bytes().all(|c| c.is_ascii_digit()) {
         return Err(Error::InvalidCode);
     }
-    let client = youtfast_youtube::innertube::http()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|_| Error::Unavailable)?;
+    let client = client()?;
     let data = fetch(
         gate,
         client

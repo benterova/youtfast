@@ -24,6 +24,8 @@ are the distribution record.
 ### Fixed
 
 - Videos published by several channels together show their channel again.
+- Locking the tablet no longer pauses the video on the TV while casting, and after a
+  sleep the app asks the TV for its state and position at once.
 
 ### Changed
 

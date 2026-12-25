@@ -406,6 +406,7 @@ impl eframe::App for Demo {
                                 Reply::Scanned(Ok(()))
                             }
                             Request::Queue { .. } => Reply::Queued(Ok(())),
+                            Request::Refresh => Reply::Refreshed,
                             Request::Start { device, videos, .. } => Reply::Started {
                                 device,
                                 video: videos.into_iter().next(),

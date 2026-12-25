@@ -557,6 +557,13 @@ the player's own actions into TV commands, and `open_video` sends the video to
 the TV without resolving a stream. When the session ends, its position returns
 to the library and to the local player, paused.
 
+The lock screen, sleep and a hidden window never change what the TV does. COSMIC's
+lock screen sends an MPRIS `Pause` to every player without an album, which it takes
+for a video nobody sees, so `now_playing` publishes the TV's name as the album while
+casting; any `Pause` that does arrive is somebody's own and goes to the TV. After a
+sleep (`cast::State::after_sleep`) the worker drops its connections and asks the TV
+what it plays (`Request::Refresh`).
+
 ## Desktop and view conventions
 
 ```mermaid

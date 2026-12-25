@@ -526,6 +526,60 @@ fn a_tv_that_leaves_gives_its_position_back() {
 }
 
 #[test]
+fn after_a_sleep_the_tv_is_asked_and_never_told_to_pause() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 30.0);
+    let (start, wall) = (Instant::now(), SystemTime::now());
+    let secs = Duration::from_secs;
+    assert!(state.after_sleep(start, wall).is_none(), "first look");
+    // Awake, however long the window was hidden, both clocks go on alike.
+    let hour = secs(3600);
+    assert!(state.after_sleep(start + hour, wall + hour).is_none());
+    // Asleep, only the one on the wall does.
+    let (now, later) = (start + hour + secs(1), wall + hour * 2);
+    assert!(matches!(
+        state.after_sleep(now, later),
+        Some(Request::Refresh)
+    ));
+    assert!(state.after_sleep(now + secs(1), later + secs(1)).is_none());
+    // A clock put back is no sleep.
+    assert!(state.after_sleep(now + secs(2), wall).is_none());
+    let shown = state.status(Some(&video)).unwrap();
+    assert!(!shown.paused, "the TV played on");
+    assert_eq!(state.finish(Reply::Refreshed), None);
+
+    // The answer sets the true state and position.
+    let heard = Playback {
+        playing: false,
+        position: Some(1800.0),
+        ..plays(&video.id)
+    };
+    assert_eq!(state.finish(Reply::Playback(heard)), None);
+    let shown = state.status(Some(&video)).unwrap();
+    assert!(shown.paused);
+    assert_eq!(shown.position, 1800.0);
+
+    // Without a TV there is nobody to ask.
+    let mut alone = ready();
+    alone.after_sleep(start, wall);
+    assert!(alone.after_sleep(start, wall + hour).is_none());
+}
+
+#[test]
+fn a_wanted_pause_goes_to_the_tv() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 0.0);
+    assert!(matches!(
+        state.prepare(Action::Control(Control::Pause), Some(&video), 0.0, 1),
+        Some(Request::Control {
+            control: Control::Pause,
+            ..
+        })
+    ));
+    assert!(state.status(Some(&video)).unwrap().paused);
+}
+
+#[test]
 fn the_controls_show_the_tv_only_for_the_video_it_plays() {
     let video = Video::from_id("abcdefghijk".into());
     let state = connected(&video, 0.0);

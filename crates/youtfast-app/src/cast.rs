@@ -7,7 +7,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use youtfast_cast::{Action, Control, Device, Error, Playback, Protocol, Reply, Request, Worker};
 use youtfast_core::model::{Segment, SegmentAction, SponsorBehavior, SponsorCategories, Video};
 use youtfast_mpv::Status;
@@ -20,6 +20,9 @@ const AFTER: usize = 25;
 const SETTLE: Duration = Duration::from_secs(2);
 /// And before it switched to a video just sent, which can take an ad.
 const SWITCH: Duration = Duration::from_secs(20);
+/// How far the clock on the wall gets ahead of the running time before this
+/// device counts as having slept.
+const SLEPT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct State {
@@ -40,6 +43,9 @@ pub struct State {
     sponsor_check_at: Option<Instant>,
     sponsor_segments: Vec<Segment>,
     sponsor_skipped: Vec<f64>,
+    /// The running time, which stands still during sleep, and the clock on
+    /// the wall, when last looked at.
+    clocks: Option<(Instant, SystemTime)>,
 }
 
 struct PendingSponsorCheck {
@@ -218,6 +224,21 @@ enum Pending {
 }
 
 impl State {
+    /// Whether this device slept since the last call.
+    fn slept(&mut self, now: Instant, wall: SystemTime) -> bool {
+        let Some((then, wall_then)) = self.clocks.replace((now, wall)) else {
+            return false;
+        };
+        wall.duration_since(wall_then)
+            .is_ok_and(|passed| passed > now.duration_since(then) + SLEPT)
+    }
+
+    /// After a sleep, the connection may be dead and what was heard last is
+    /// old: asks the TV anew. The TV itself played on.
+    fn after_sleep(&mut self, now: Instant, wall: SystemTime) -> Option<Request> {
+        (self.slept(now, wall) && self.session.is_some()).then_some(Request::Refresh)
+    }
+
     pub(super) fn receive_segments(&mut self, id: &str, segments: &[Segment]) {
         if self
             .session
@@ -587,7 +608,7 @@ impl State {
                     self.error = result.err();
                 }
             }
-            Reply::Disconnected => {}
+            Reply::Disconnected | Reply::Refreshed => {}
         }
         None
     }
@@ -952,6 +973,11 @@ impl super::App {
             }
         }
         let now = Instant::now();
+        if let Some(request) = self.state.cast.after_sleep(now, SystemTime::now())
+            && let Err(error) = self.cast_request(ctx, request)
+        {
+            self.state.cast.error = Some(error);
+        }
         if let Some(session) = &mut self.state.cast.session {
             session.tick(now);
             if session.moves() {
@@ -968,6 +994,29 @@ impl super::App {
             self.state.cast.sponsor_pending = None;
             self.state.cast.error = Some(error);
         }
+    }
+}
+
+/// A TV of this name that plays the video.
+#[cfg(test)]
+pub(crate) fn on_tv(video: &Video, name: &str) -> State {
+    let device = Device {
+        host: std::net::Ipv4Addr::new(192, 168, 1, 20).into(),
+        name: name.into(),
+        protocol: Protocol::GoogleCast,
+    };
+    let mut session = Session::new(device, Some(video.clone()), 0.0, Instant::now());
+    session.hear(
+        &Playback {
+            video: Some(video.id.clone()),
+            playing: true,
+            ..Playback::default()
+        },
+        Instant::now(),
+    );
+    State {
+        session: Some(session),
+        ..State::default()
     }
 }
 

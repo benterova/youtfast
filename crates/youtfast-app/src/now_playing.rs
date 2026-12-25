@@ -42,6 +42,8 @@ const REFRESH: Duration = Duration::from_millis(500);
 #[derive(Debug, PartialEq)]
 struct Inputs {
     video: Option<(String, String)>,
+    /// The TV that plays it.
+    tv: Option<String>,
     status: Option<(Option<String>, bool, bool, u64, u64)>,
 }
 
@@ -52,6 +54,7 @@ impl Inputs {
                 .watching
                 .as_ref()
                 .map(|video| (video.id.clone(), video.title.clone())),
+            tv: tv(state).map(str::to_owned),
             status: status.map(|status| {
                 (
                     status.title.clone(),
@@ -82,7 +85,7 @@ impl Inputs {
             }
             _ => false,
         };
-        video && status
+        video && status && self.tv.as_deref() == tv(state)
     }
 }
 
@@ -183,6 +186,11 @@ fn should_publish(
     !empty && now.duration_since(sent_at) >= REFRESH
 }
 
+/// The name of the TV that plays the video being watched.
+fn tv(state: &State) -> Option<&str> {
+    state.cast.shown_tv(state.watching.as_ref())
+}
+
 /// What the controls show, from the video being watched and mpv's status.
 fn media_state(state: &State, status: Option<&Status>) -> np::State {
     let (Some(video), Some(status)) = (&state.watching, status) else {
@@ -206,6 +214,14 @@ fn media_state(state: &State, status: Option<&Status>) -> np::State {
             id: video.id.clone(),
             title,
             artists: video.channel.clone().into_iter().collect(),
+            // COSMIC's lock screen pauses whatever plays without an album, taking it for a
+            // video that nobody can see any more. On a TV it is still seen, so it must not get
+            // that pause. A pause received here cannot tell who asked for it, and one somebody
+            // wants has to reach the TV.
+            album: tv(state)
+                .map(|name| if name.trim().is_empty() { "TV" } else { name })
+                .unwrap_or_default()
+                .to_owned(),
             duration: (status.duration > 0.0).then(|| Duration::from_secs_f64(status.duration)),
             art_url: Some(video.thumbnail()),
             url: Some(video.url()),
@@ -286,6 +302,46 @@ mod tests {
         state.details = youtfast_core::model::Fetch::Idle;
         let shown = media_state(&state, Some(&status));
         assert!(!shown.controls.next);
+    }
+
+    /// How the lock screen tells a video, which it pauses, from music.
+    fn paused_at_lock(shown: &np::State) -> bool {
+        shown.playback == np::Playback::Playing
+            && shown
+                .track
+                .as_ref()
+                .is_some_and(|track| track.album.trim().is_empty())
+    }
+
+    #[test]
+    fn the_lock_screen_pauses_a_video_here_but_not_one_on_a_tv() {
+        let mut state = watching();
+        assert!(paused_at_lock(&media_state(&state, Some(&playing()))));
+        let here = Inputs::of(&state, Some(&playing()));
+
+        for (name, album) in [("Living room", "Living room"), (" ", "TV")] {
+            state.cast = crate::cast::on_tv(state.watching.as_ref().unwrap(), name);
+            let status = state.cast.status(state.watching.as_ref()).cloned();
+            let shown = media_state(&state, status.as_ref());
+            assert_eq!(shown.playback, np::Playback::Playing);
+            assert_eq!(shown.track.as_ref().unwrap().album, album);
+            assert!(!paused_at_lock(&shown));
+        }
+        assert!(
+            !here.same(&state, Some(&playing())),
+            "the desktop hears of the TV at once"
+        );
+        // Somebody's own pause still gets through while the TV plays.
+        for (command, action) in [
+            (np::Command::Pause, Action::SetPaused(true)),
+            (np::Command::PlayPause, Action::TogglePause),
+        ] {
+            assert_eq!(effect(&command, &state), Some(Effect::action(action)));
+        }
+
+        // Another video open here than on the TV is one of this device again.
+        state.watching = Some(Video::from_id("ccccccccccc".into()));
+        assert!(paused_at_lock(&media_state(&state, Some(&playing()))));
     }
 
     #[test]

@@ -138,6 +138,7 @@ fn playback_confirmation_requires_an_actual_tv_event_not_just_a_successful_post(
         aid: 0,
         status: Status::default(),
         failures: 0,
+        ask_first: false,
     };
     session
         .read(b"[[0,[\"c\",\"synthetic\"]],[1,[\"S\",\"synthetic\"]],[2,[\"noop\"]]]")
@@ -191,6 +192,7 @@ fn session_at(server: &Server) -> Session {
         aid: 0,
         status: Status::default(),
         failures: 0,
+        ask_first: false,
     }
 }
 
@@ -443,6 +445,72 @@ async fn an_expired_channel_is_bound_again_while_listening_and_asked_for_news() 
             "getNowPlaying",
             "getVolume"
         ]
+    );
+}
+
+/// The network is not back at once after a sleep, and the channel expired.
+#[tokio::test]
+async fn after_a_sleep_the_tv_is_only_asked_what_it_plays() {
+    let server = Server::start(vec![
+        reply(500, ""),
+        reply(404, ""),
+        reply(200, TOKEN),
+        reply(200, CHANNEL),
+        reply(200, ""),
+        reply(200, ""),
+        reply(
+            200,
+            r#"[[2,["nowPlaying",{"videoId":"abcdefghijk","state":"1","currentTime":"1800"}]]]"#,
+        ),
+    ])
+    .await;
+    let mut session = session_at(&server);
+    session.failures = FAILURES - 1;
+    session.refresh();
+    let heard = session.listen().await.unwrap();
+    assert!(heard.playing);
+    assert_eq!(heard.position, Some(1800.0));
+    assert_eq!(
+        commands(&server.requests()),
+        [
+            "getNowPlaying",
+            "getNowPlaying",
+            "/pairing/get_lounge_token_batch",
+            "/bc/bind",
+            "getNowPlaying",
+            "getVolume",
+            "/bc/bind",
+        ],
+        "neither a pause nor a goodbye"
+    );
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|request| request.field("TYPE").is_none())
+    );
+
+    // A pause somebody wants still gets there.
+    server.push(reply(200, ""));
+    assert_eq!(session.control(Control::Pause).await, Ok(()));
+    assert_eq!(commands(&server.requests()).last().unwrap(), "pause");
+}
+
+/// While this device sleeps or the worker ends, nothing is sent.
+#[tokio::test]
+async fn dropping_the_session_tells_the_tv_nothing() {
+    let server = Server::start(vec![reply(200, r#"[[1,["noop"]]]"#)]).await;
+    let mut session = session_at(&server);
+    let listened = tokio::time::timeout(Duration::from_millis(300), session.listen()).await;
+    assert!(listened.is_err());
+    drop(session);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|request| request.param("RID") == Some("rpc")),
+        "only polls"
     );
 }
 

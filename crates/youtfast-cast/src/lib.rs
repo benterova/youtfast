@@ -151,6 +151,9 @@ pub enum Request {
         video: String,
         next: bool,
     },
+    /// This device slept: the connection may be dead and the news old. Asks
+    /// the TV anew and changes nothing on it.
+    Refresh,
 }
 
 pub enum Reply {
@@ -177,6 +180,8 @@ pub enum Reply {
         result: Result<(), Error>,
     },
     Queued(Result<(), Error>),
+    /// [`Reply::Playback`] follows once the TV answers.
+    Refreshed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -407,6 +412,12 @@ async fn execute(request: Request, connected: &mut Connected, gate: &RequestGate
                 let _ = tokio::time::timeout(Duration::from_secs(3), session.leave()).await;
             }
             Reply::Disconnected
+        }
+        Request::Refresh => {
+            if let Some((_, session)) = connected {
+                session.refresh();
+            }
+            Reply::Refreshed
         }
         Request::Scan => Reply::Scanned(Err(Error::InvalidRequest)),
         Request::FindYouTube(host) => Reply::Devices(find(host).await.map(|device| vec![device])),
