@@ -177,14 +177,14 @@ opt-level = 0
 # (a window Hyprland hides never blocks in a vsync swap), plus the clipboard
 # and accessibility fixes listed in those projects' Cargo.toml. Move all of
 # them together with the sibling apps.
-ecolor = { path = "../egui-tablet/crates/ecolor" }
-eframe = { path = "../egui-tablet/crates/eframe" }
-egui = { path = "../egui-tablet/crates/egui" }
-egui-winit = { path = "../egui-tablet/crates/egui-winit" }
-egui_extras = { path = "../egui-tablet/crates/egui_extras" }
-egui_glow = { path = "../egui-tablet/crates/egui_glow" }
-emath = { path = "../egui-tablet/crates/emath" }
-epaint = { path = "../egui-tablet/crates/epaint" }
-epaint_default_fonts = { path = "../egui-tablet/crates/epaint_default_fonts" }
+ecolor = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+eframe = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+egui = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+egui-winit = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+egui_extras = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+egui_glow = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+emath = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+epaint = { git = "https://github.com/benterova/egui", branch = "eyahos" }
+epaint_default_fonts = { git = "https://github.com/benterova/egui", branch = "eyahos" }
 # With copying by touch.
-winit = { path = "../winit-youtfast" }
+winit = { git = "https://github.com/benterova/winit", branch = "eyahos-youtfast" }

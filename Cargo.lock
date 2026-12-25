@@ -1243,6 +1243,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.1"
+source = "git+https://github.com/benterova/winit?branch=eyahos-youtfast#e17fc299a4ade6dbb3c57225be28267e1eab5a0a"
 
 [[package]]
 name = "ecdsa"
@@ -1260,6 +1261,7 @@ dependencies = [
 [[package]]
 name = "ecolor"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "bytemuck",
  "emath",
@@ -1269,6 +1271,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1303,6 +1306,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "accesskit",
  "ahash",
@@ -1323,6 +1327,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1341,6 +1346,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "accesskit_winit",
  "arboard",
@@ -1362,6 +1368,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "ahash",
  "egui",
@@ -1376,6 +1383,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1415,6 +1423,7 @@ dependencies = [
 [[package]]
 name = "emath"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "bytemuck",
  "serde",
@@ -1504,6 +1513,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1529,6 +1539,7 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.36.2"
+source = "git+https://github.com/benterova/egui?branch=eyahos#371df7435bfba5e5a31b743c2b8db02d29075d37"
 
 [[package]]
 name = "equivalent"
@@ -6041,6 +6052,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.13"
+source = "git+https://github.com/benterova/winit?branch=eyahos-youtfast#e17fc299a4ade6dbb3c57225be28267e1eab5a0a"
 dependencies = [
  "ahash",
  "android-activity",
