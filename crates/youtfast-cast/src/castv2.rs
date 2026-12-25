@@ -76,7 +76,7 @@ async fn dial(
     }
     let config = TLS.clone().ok_or(Error::Unavailable)?;
     tokio::time::timeout(CONNECT_WAIT, async {
-        let stream = tokio::net::TcpStream::connect(SocketAddr::new(host, PORT))
+        let stream = tokio::net::TcpStream::connect(SocketAddr::new(host, super::place::cast_port()))
             .await
             .map_err(|_| Error::Failed)?;
         let _ = stream.set_nodelay(true);
@@ -478,5 +478,7 @@ fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Result<&'a [u8], Error> {
     Ok(taken)
 }
 
+#[cfg(test)]
+pub(crate) mod stand_in;
 #[cfg(test)]
 mod tests;

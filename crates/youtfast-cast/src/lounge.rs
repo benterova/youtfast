@@ -10,7 +10,7 @@ use youtfast_youtube::backoff::{RequestGate, RequestIntent};
 
 use super::{Control, Error, Playback, Sponsor};
 
-const BASE: &str = "https://www.youtube.com/api/lounge";
+pub(super) const BASE: &str = "https://www.youtube.com/api/lounge";
 const LIMIT: usize = 256 * 1024;
 /// How long one request waits for the TV to say something.
 const LISTEN: Duration = Duration::from_secs(50);
@@ -79,7 +79,7 @@ impl Session {
     pub async fn connect(screen: &str, gate: &RequestGate) -> Result<Self, Error> {
         let client = client()?;
         let mut session = Self {
-            base: BASE.to_owned(),
+            base: super::place::lounge(),
             gate: gate.clone(),
             client,
             screen: screen.to_owned(),

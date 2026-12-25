@@ -21,6 +21,7 @@ mod dial;
 #[cfg(test)]
 mod fake_http;
 pub mod lounge;
+mod place;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -695,11 +696,16 @@ fn reachable(device: &Device) -> bool {
 }
 
 fn local_address(host: IpAddr) -> bool {
+    if place::stand_in(host) {
+        return true;
+    }
     match host {
         IpAddr::V4(host) => host.is_private() || host.is_link_local(),
         IpAddr::V6(host) => host.is_unique_local() || host.is_unicast_link_local(),
     }
 }
 
+#[cfg(test)]
+mod scenarios;
 #[cfg(test)]
 mod tests;

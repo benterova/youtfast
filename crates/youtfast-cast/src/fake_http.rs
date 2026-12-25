@@ -119,7 +119,7 @@ impl Drop for Server {
     }
 }
 
-async fn read(socket: &mut tokio::net::TcpStream) -> Option<Request> {
+pub async fn read(socket: &mut tokio::net::TcpStream) -> Option<Request> {
     let mut data = Vec::new();
     let mut buffer = [0; 4096];
     let end = loop {
