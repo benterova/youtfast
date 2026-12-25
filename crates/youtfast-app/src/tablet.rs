@@ -136,10 +136,12 @@ impl App {
         if let Some(player) = &mut self.player
             && player.unseen() != tick.unseen
         {
-            // The pictures have to be fetched again; the sound, which is there already, goes on meanwhile.
-            self.catching_up = (!tick.unseen).then_some(now + CATCH_UP_FOR);
+            // The pictures have to be fetched again; the sound, which is there already, goes on meanwhile. A paused video
+            // waits for them instead.
+            let catches_up = !tick.unseen && !player.resumes_together();
+            self.catching_up = catches_up.then_some(now + CATCH_UP_FOR);
             if let Err(error) = player
-                .set_waits_for_data(tick.unseen)
+                .set_waits_for_data(!catches_up)
                 .and_then(|()| player.set_unseen(tick.unseen))
             {
                 log::warn!("mpv: {error}");

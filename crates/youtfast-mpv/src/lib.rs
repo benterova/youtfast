@@ -485,8 +485,18 @@ impl Mpv {
         self.unseen = unseen;
         if !self.audio_only {
             self.set_property("vid", if unseen { "no" } else { "auto" })?;
+            // The pictures start again at the last key frame, seconds back. While the sound runs they catch up with it. A
+            // paused video has the time to do it right: after a seek to the same place, mpv starts both together.
+            if !unseen && self.resumes_together() {
+                self.command(&["seek", "0", "relative+exact"])?;
+            }
         }
         self.set_position_polled(self.polled())
+    }
+
+    /// Whether nothing plays that a seek would interrupt.
+    pub fn resumes_together(&self) -> bool {
+        self.status.paused && self.status.seekable && self.has_loaded_file()
     }
 
     pub fn unseen(&self) -> bool {
