@@ -28,6 +28,8 @@ impl Remote {
 
     fn start(&self, device: Device) {
         self.send(Request::Start {
+            attempt: 1,
+            fresh: false,
             device,
             videos: vec![VIDEO.into()],
             seconds: 42,
@@ -80,7 +82,9 @@ impl Remote {
         let start = Instant::now();
         let took = self.started(within).await;
         assert!(took.is_ok(), "{name}: {took:?}");
-        let playback = self.heard(within.saturating_sub(start.elapsed().as_secs()).max(1)).await;
+        let playback = self
+            .heard(within.saturating_sub(start.elapsed().as_secs()).max(1))
+            .await;
         assert_eq!(playback.video.as_deref(), Some(VIDEO), "{name}");
         assert_eq!(playback.position, Some(42.0), "{name}");
         eprintln!("TIME {name}: {} ms", start.elapsed().as_millis());
@@ -344,6 +348,68 @@ async fn a_tv_that_left_ends_the_connection() {
                 .wait(15, |reply| matches!(reply, Reply::Ended).then_some(()))
                 .await;
             assert!(ended.is_some());
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_started_anew_by_hand_ends_the_connection() {
+    with(
+        0,
+        |_| {},
+        async |remote| {
+            remote.start(device("127.0.0.1"));
+            remote.plays("first start", 5).await;
+            remote.tv.tv().set_present(false);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            {
+                let mut tv = remote.tv.tv();
+                tv.video = None;
+                tv.set_present(true);
+            }
+            let ended = remote
+                .wait(6, |reply| matches!(reply, Reply::Ended).then_some(()))
+                .await;
+            assert!(ended.is_some(), "the app shows a video that no TV plays");
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_lost_connection_is_shown_and_comes_back_with_the_position() {
+    with(
+        0,
+        |_| {},
+        async |remote| {
+            remote.start(device("127.0.0.1"));
+            remote.plays("first start", 5).await;
+            {
+                let mut tv = remote.tv.tv();
+                tv.forget_channels();
+                tv.hang = 1000;
+            }
+            let lost = remote
+                .wait(20, |reply| match reply {
+                    Reply::Ended => Some(false),
+                    Reply::Playback(playback) if playback.lost => Some(true),
+                    _ => None,
+                })
+                .await;
+            assert!(matches!(lost, Some((true, _))));
+            {
+                let mut tv = remote.tv.tv();
+                tv.hang = 0;
+                tv.video = Some((VIDEO.into(), 200.0));
+            }
+            let start = Instant::now();
+            let back = remote.heard(20).await;
+            assert_eq!((back.position, back.lost), (Some(200.0), false));
+            eprintln!("TIME connection back: {} ms", start.elapsed().as_millis());
+            let log = remote.tv.tv().log.clone();
+            let sent = log.iter().filter(|entry| entry.starts_with("setPlaylist"));
+            assert_eq!(sent.count(), 1, "the TV plays on untouched");
         },
     )
     .await;

@@ -63,7 +63,6 @@ mod moved {
         host.is_loopback() && with(|_| ()).is_some()
     }
 
-    #[allow(dead_code)]
     pub fn found() -> Option<Vec<crate::Device>> {
         with(|place| place.found.clone())
     }

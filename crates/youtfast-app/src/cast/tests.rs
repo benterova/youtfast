@@ -31,6 +31,7 @@ fn connected(video: &Video, seconds: f64) -> State {
     let mut state = ready();
     state.prepare(Action::Start(device()), Some(video), seconds, 1);
     state.finish(Reply::Started {
+        attempt: 1,
         device: device(),
         video: Some(video.id.clone()),
         result: Ok(()),
@@ -338,6 +339,7 @@ fn a_tv_joined_without_a_video_takes_the_next_one_opened() {
         Some(Request::Start { videos, .. }) if videos.is_empty()
     ));
     let joined = Reply::Started {
+        attempt: 1,
         device: device(),
         video: None,
         result: Ok(()),
@@ -365,6 +367,7 @@ fn the_handoff_names_the_original_playback_generation_for_local_pause() {
     // The caller compares both id and generation, even after reopening
     // this same id. The currently open video is never substituted here.
     let pause = state.finish(Reply::Started {
+        attempt: 1,
         device: device(),
         video: Some(video.id.clone()),
         result: Ok(()),
@@ -393,6 +396,7 @@ fn a_failed_start_leaves_local_playback_alone_and_can_be_retried() {
         Some(Request::Start { seconds: 0, .. })
     ));
     let failed = Reply::Started {
+        attempt: 1,
         device: device(),
         video: Some(video.id.clone()),
         result: Err(Error::TimedOut),
@@ -630,6 +634,7 @@ fn disconnect_is_local_never_sends_a_stop_and_cancels_a_start() {
         assert!(state.session.is_none());
         // An answer that was already on its way.
         let late = Reply::Started {
+            attempt: 1,
             device: device(),
             video: Some(video.id.clone()),
             result: Ok(()),
@@ -684,4 +689,95 @@ fn stale_handoff_preserves_a_new_playback_and_its_countdown_even_for_the_same_id
     assert!(state.cast.allows_local_autoplay(8));
     assert!(!state.accept_cast_handoff("differentid", 8, 8));
     assert!(state.autoplay.is_some());
+}
+
+/// The answer to the try before must not end or complete this one.
+#[test]
+fn a_retry_starts_clean_and_ignores_answers_to_the_try_before() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = ready();
+    state.prepare(Action::Start(device()), Some(&video), 30.0, 1);
+    state.finish(Reply::Step {
+        attempt: 1,
+        step: Step::Opening,
+    });
+    assert_eq!(state.step, Some(Step::Opening));
+    let Some(Request::Start { attempt, fresh, .. }) =
+        state.prepare(Action::Retry, Some(&video), 30.0, 1)
+    else {
+        panic!("not tried again");
+    };
+    assert_eq!((attempt, fresh, state.step), (2, true, None));
+    let answer = |attempt, result| Reply::Started {
+        attempt,
+        device: device(),
+        video: Some(video.id.clone()),
+        result,
+    };
+    for late in [
+        answer(1, Err(Error::NotReachable)),
+        answer(1, Ok(())),
+        Reply::Step {
+            attempt: 1,
+            step: Step::Joining,
+        },
+    ] {
+        assert_eq!(state.finish(late), None);
+        assert!(state.starting() && state.error.is_none() && state.step.is_none());
+    }
+    state.finish(answer(2, Err(Error::NotReachable)));
+    assert!(state.can_retry());
+    assert!(
+        state
+            .prepare(Action::Retry, Some(&video), 30.0, 1)
+            .is_some()
+    );
+    assert!(state.finish(answer(3, Ok(()))).is_some());
+    assert!(state.session.is_some() && !state.can_retry());
+}
+
+#[test]
+fn a_retry_replaces_a_connection_whose_video_never_showed() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 30.0);
+    assert!(matches!(
+        state.prepare(Action::Retry, Some(&video), 30.0, 1),
+        Some(Request::Start {
+            fresh: true,
+            seconds: 30,
+            ..
+        })
+    ));
+    assert!(state.session.is_none() && state.starting());
+}
+
+#[test]
+fn a_tv_found_at_a_new_address_is_used_there() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 30.0);
+    state.send(&video, 0.0, Vec::new());
+    let mut moved = device();
+    moved.host = "192.168.1.77".parse().unwrap();
+    state.finish(Reply::Started {
+        attempt: 2,
+        device: moved.clone(),
+        video: Some(video.id.clone()),
+        result: Ok(()),
+    });
+    assert_eq!(state.session.unwrap().device, moved);
+}
+
+#[test]
+fn a_video_that_does_not_reach_the_tv_comes_back_with_a_message() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 30.0);
+    state.send(&video, 50.0, Vec::new());
+    let back = state.finish(Reply::Started {
+        attempt: 2,
+        device: device(),
+        video: Some(video.id.clone()),
+        result: Err(Error::NotReachable),
+    });
+    assert!(matches!(back, Some(Outcome::Back { position, .. }) if position >= 50.0));
+    assert!(state.can_retry() && state.open);
 }

@@ -139,6 +139,10 @@ fn playback_confirmation_requires_an_actual_tv_event_not_just_a_successful_post(
         status: Status::default(),
         failures: 0,
         ask_first: false,
+        sent: None,
+        send_again: false,
+        away: Duration::ZERO,
+        lost: false,
     };
     session
         .read(b"[[0,[\"c\",\"synthetic\"]],[1,[\"S\",\"synthetic\"]],[2,[\"noop\"]]]")
@@ -193,6 +197,10 @@ fn session_at(server: &Server) -> Session {
         status: Status::default(),
         failures: 0,
         ask_first: false,
+        sent: None,
+        send_again: false,
+        away: Duration::ZERO,
+        lost: false,
     }
 }
 

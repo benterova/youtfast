@@ -30,17 +30,40 @@ const CONTROL: &str = "urn:x-cast:com.google.cast.receiver";
 const MDX: &str = "urn:x-cast:com.google.youtube.mdx";
 /// The protocol's own limit for one message.
 const LIMIT: usize = 64 * 1024;
-const CONNECT_WAIT: Duration = Duration::from_secs(5);
-const ANSWER_WAIT: Duration = Duration::from_secs(8);
-/// A TV that starts its YouTube app from standby takes a while.
-const LAUNCH_WAIT: Duration = Duration::from_secs(40);
+const CONNECT_WAIT: Duration = Duration::from_secs(3);
+const ANSWER_WAIT: Duration = Duration::from_secs(4);
 /// YouTube is asked for its screen again until its page listens.
-const ASK_AGAIN: Duration = Duration::from_secs(2);
+const ASK_AGAIN: Duration = Duration::from_millis(500);
+/// An app that was open already answers at once, or is gone although listed.
+const JOIN_WAIT: Duration = Duration::from_secs(3);
+/// An app just opened has to load its page first.
+const LOAD_WAIT: Duration = Duration::from_secs(20);
+/// How often the TV is asked whether a launch is done, in case it does not say.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+/// A TV that restarts its app may drop the connection.
+const CONNECTIONS: usize = 3;
 
 /// Opens YouTube on the TV, or joins it when it is already open, and returns
-/// the screen the Lounge service knows it by.
-pub(super) async fn open_youtube(host: IpAddr) -> Result<String, Error> {
-    dial(host).await?.open_youtube().await
+/// the screen the Lounge service knows it by. `renew` opens it in any case;
+/// `opening` is told when it does.
+pub(super) async fn open_youtube(
+    host: IpAddr,
+    renew: bool,
+    opening: &dyn Fn(),
+) -> Result<String, Error> {
+    let mut result = Err(Error::NotReachable);
+    for _ in 0..CONNECTIONS {
+        result = dial(host).await?.open_youtube(renew, opening).await;
+        if result != Err(Error::Failed) {
+            break;
+        }
+        tokio::time::sleep(ASK_AGAIN).await;
+    }
+    // Dropped each time.
+    result.map_err(|error| match error {
+        Error::Failed => Error::AppSilent,
+        error => error,
+    })
 }
 
 /// Closes YouTube if that is what the TV shows.
@@ -76,18 +99,19 @@ async fn dial(
     }
     let config = TLS.clone().ok_or(Error::Unavailable)?;
     tokio::time::timeout(CONNECT_WAIT, async {
-        let stream = tokio::net::TcpStream::connect(SocketAddr::new(host, super::place::cast_port()))
-            .await
-            .map_err(|_| Error::Failed)?;
+        let stream =
+            tokio::net::TcpStream::connect(SocketAddr::new(host, super::place::cast_port()))
+                .await
+                .map_err(|_| Error::NotReachable)?;
         let _ = stream.set_nodelay(true);
         let stream = tokio_rustls::TlsConnector::from(config)
             .connect(ServerName::from(host), stream)
             .await
-            .map_err(|_| Error::Failed)?;
+            .map_err(|_| Error::NotReachable)?;
         Channel::open(stream).await
     })
     .await
-    .unwrap_or(Err(Error::TimedOut))
+    .unwrap_or(Err(Error::NotReachable))
 }
 
 static TLS: LazyLock<Option<Arc<rustls::ClientConfig>>> = LazyLock::new(|| {
@@ -257,51 +281,97 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
         Ok(App::youtube(&self.receiver().await?))
     }
 
-    async fn open_youtube(&mut self) -> Result<String, Error> {
-        let app = match self.running().await? {
-            Some(app) => app,
-            None => tokio::time::timeout(LAUNCH_WAIT, self.launch())
-                .await
-                .unwrap_or(Err(Error::TimedOut))?,
-        };
-        self.send(&app.transport, CONNECTION, &json!({"type": "CONNECT"}))
-            .await?;
-        tokio::time::timeout(LAUNCH_WAIT, async {
-            loop {
-                self.send(&app.transport, MDX, &json!({"type": "getMdxSessionStatus"}))
-                    .await?;
-                match tokio::time::timeout(ASK_AGAIN, self.screen()).await {
-                    Ok(screen) => return screen,
-                    Err(_) => continue,
-                }
+    async fn open_youtube(&mut self, renew: bool, opening: &dyn Fn()) -> Result<String, Error> {
+        let listed = self.running().await.map_err(|error| match error {
+            // It took the connection and says nothing.
+            Error::TimedOut => Error::NotReachable,
+            error => error,
+        })?;
+        if let Some(app) = listed.as_ref().filter(|_| !renew)
+            && let Some(screen) = self.screen_of(app, JOIN_WAIT).await?
+        {
+            return Ok(screen);
+        }
+        // Not open, or listed and gone: closed with the TV's remote, restarted.
+        opening();
+        let mut app = self.launch(None).await?;
+        if listed.is_some_and(|listed| listed.session == app.session) {
+            if let Some(screen) = self.screen_of(&app, JOIN_WAIT).await? {
+                return Ok(screen);
             }
-        })
-        .await
-        .unwrap_or(Err(Error::TimedOut))
+            // The launch only brought back what does not answer.
+            self.stop(&app).await?;
+            app = self.launch(Some(&app.session)).await?;
+        }
+        if let Some(screen) = self.screen_of(&app, LOAD_WAIT).await? {
+            return Ok(screen);
+        }
+        // Closed while it loaded, or the TV replaced it by itself.
+        app = self.launch(Some(&app.session)).await?;
+        self.screen_of(&app, LOAD_WAIT)
+            .await?
+            .ok_or(Error::AppSilent)
     }
 
-    async fn launch(&mut self) -> Result<App, Error> {
+    /// Starts YouTube and waits until it can be talked to. The app of the
+    /// session `not` is on its way out.
+    async fn launch(&mut self, not: Option<&str>) -> Result<App, Error> {
         let request = self
             .ask(json!({"type": "LAUNCH", "appId": YOUTUBE}))
             .await?;
-        let mut answer = self.status(request).await?;
         loop {
-            // The first answer can come before the app has a transport.
-            if let Some(app) = App::youtube(&answer) {
-                return Ok(app);
+            let Ok(next) = tokio::time::timeout(LOOK_AGAIN, self.next()).await else {
+                // Not every TV tells when the app is there.
+                self.ask(json!({"type": "GET_STATUS"})).await?;
+                continue;
+            };
+            let (namespace, value) = next?;
+            if namespace != CONTROL {
+                continue;
             }
-            let (namespace, value) = self.next().await?;
-            if namespace == CONTROL && value["type"] == "RECEIVER_STATUS" {
-                answer = value;
+            match value["type"].as_str() {
+                // The answer, or news for everybody. The first can come before
+                // the app has a transport.
+                Some("RECEIVER_STATUS") => {
+                    if let Some(app) =
+                        App::youtube(&value).filter(|app| Some(app.session.as_str()) != not)
+                    {
+                        return Ok(app);
+                    }
+                }
+                Some("LAUNCH_ERROR" | "INVALID_REQUEST")
+                    if value["requestId"].as_u64() == Some(request) =>
+                {
+                    return Err(Error::NoYouTube);
+                }
+                // For example a launch the TV first asks its owner about.
+                _ => {}
             }
         }
     }
 
-    async fn screen(&mut self) -> Result<String, Error> {
+    /// The screen of this app, or nothing if it closes or does not answer.
+    async fn screen_of(&mut self, app: &App, wait: Duration) -> Result<Option<String>, Error> {
+        self.send(&app.transport, CONNECTION, &json!({"type": "CONNECT"}))
+            .await?;
+        tokio::time::timeout(wait, async {
+            loop {
+                self.send(&app.transport, MDX, &json!({"type": "getMdxSessionStatus"}))
+                    .await?;
+                if let Ok(screen) = tokio::time::timeout(ASK_AGAIN, self.screen()).await {
+                    return screen;
+                }
+            }
+        })
+        .await
+        .unwrap_or(Ok(None))
+    }
+
+    async fn screen(&mut self) -> Result<Option<String>, Error> {
         loop {
             let (namespace, value) = self.next().await?;
             if namespace == CONNECTION && value["type"] == "CLOSE" {
-                return Err(Error::Failed);
+                return Ok(None);
             }
             if namespace == MDX
                 && value["type"] == "mdxSessionStatus"
@@ -309,15 +379,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
                     .as_str()
                     .filter(|screen| !screen.is_empty() && screen.len() <= 1024)
             {
-                return Ok(screen.to_owned());
+                return Ok(Some(screen.to_owned()));
             }
         }
     }
 
-    async fn close_youtube(&mut self) -> Result<(), Error> {
-        let Some(app) = self.running().await? else {
-            return Ok(());
-        };
+    async fn stop(&mut self, app: &App) -> Result<(), Error> {
         let request = self
             .ask(json!({"type": "STOP", "sessionId": app.session}))
             .await?;
@@ -325,6 +392,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
             .await
             .unwrap_or(Err(Error::TimedOut))
             .map(|_| ())
+    }
+
+    async fn close_youtube(&mut self) -> Result<(), Error> {
+        let Some(app) = self.running().await? else {
+            return Ok(());
+        };
+        self.stop(&app).await
     }
 
     async fn set_volume(&mut self, volume: Volume) -> Result<u8, Error> {

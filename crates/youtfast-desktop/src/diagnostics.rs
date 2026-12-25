@@ -262,35 +262,78 @@ impl Write for Rotating {
     }
 }
 
+/// How a connection to a TV went: one of these texts and a time, nothing else.
+fn cast(message: &str) -> bool {
+    message
+        .strip_prefix("cast: ")
+        .and_then(|rest| rest.strip_suffix(" ms"))
+        .and_then(|rest| rest.split_once(" after "))
+        .is_some_and(|(what, time)| {
+            (1..=9).contains(&time.len())
+                && time.bytes().all(|digit| digit.is_ascii_digit())
+                && [
+                    "reaching the TV",
+                    "searching for the TV again",
+                    "opening YouTube",
+                    "joining YouTube",
+                    "connected",
+                    "TV not reachable",
+                    "YouTube not opened",
+                    "YouTube app silent",
+                    "YouTube servers silent",
+                    "screen refused",
+                    "start failed",
+                    "connection lost",
+                    "connection back",
+                ]
+                .contains(&what)
+        })
+}
+
 /// These exact codes are safe to preserve even under verbose logging. Never
 /// accept a prefix: an appended dependency error could carry a signed URL.
 pub fn controlled(message: &str) -> bool {
-    matches!(
-        message,
-        "history: playback report failed"
-            | "image: download failed"
-            | "image: HTTP access denied"
-            | "image: unavailable"
-            | "image: rate limited"
-            | "image: server error"
-            | "image: response too large"
-            | "image: invalid data"
-            | "image: cache repaired"
-            | "animation: cached"
-            | "animation: streaming"
-            | "animation: preview only"
-            | "animation: invalid data"
-            | "animation: memory budget reached"
-            | "animation: worker unavailable"
-            | "animation: decode budget reached"
-            | "image: source refresh failed"
-            | "image: source refreshed"
-    )
+    cast(message)
+        || matches!(
+            message,
+            "history: playback report failed"
+                | "image: download failed"
+                | "image: HTTP access denied"
+                | "image: unavailable"
+                | "image: rate limited"
+                | "image: server error"
+                | "image: response too large"
+                | "image: invalid data"
+                | "image: cache repaired"
+                | "animation: cached"
+                | "animation: streaming"
+                | "animation: preview only"
+                | "animation: invalid data"
+                | "animation: memory budget reached"
+                | "animation: worker unavailable"
+                | "animation: decode budget reached"
+                | "image: source refresh failed"
+                | "image: source refreshed"
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cast_stages_are_logged_only_as_fixed_words_and_a_time() {
+        assert!(controlled("cast: connected after 940 ms"));
+        for other in [
+            "cast: connected",
+            "cast: connected to 192.168.1.20 after 9 ms",
+            "cast: Living room after 9 ms",
+            "cast: connected after token ms",
+            "cast: connected after 9 ms token",
+        ] {
+            assert!(!controlled(other), "{other}");
+        }
+    }
 
     #[test]
     fn logs_rotate_without_growing_past_the_two_file_budget() {

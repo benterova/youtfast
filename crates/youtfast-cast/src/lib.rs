@@ -8,20 +8,24 @@ use std::net::IpAddr;
 use std::sync::mpsc;
 use std::time::Duration;
 
-const DEADLINE: Duration = Duration::from_secs(75);
-/// Opening the TV's YouTube app from standby and joining it.
-const START_DEADLINE: Duration = Duration::from_secs(120);
+/// A search, or an exchange of a code.
+const DEADLINE: Duration = Duration::from_secs(30);
+/// A command to the TV in use.
+const COMMAND_DEADLINE: Duration = Duration::from_secs(15);
 /// More commands than fingers can queue while one is on its way.
 const QUEUE: usize = 32;
 
 use youtfast_youtube::backoff::RequestGate;
 
 mod castv2;
+mod connect;
 mod dial;
 #[cfg(test)]
 mod fake_http;
 pub mod lounge;
 mod place;
+
+pub use connect::Step;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -52,6 +56,8 @@ pub enum Action {
     /// Forgets a TV linked with a code.
     Forget(Device),
     Start(Device),
+    /// The TV tried last once more, on a new connection.
+    Retry,
     Control(Control),
     Disconnect,
 }
@@ -96,12 +102,30 @@ pub enum Error {
     InvalidCode,
     VolumeUnavailable,
     YouTubePaused,
+    NotReachable,
+    NotOpened,
+    AppSilent,
+    Offline,
+    NotLinked,
+    TvClosed,
 }
 
 impl Error {
     pub fn message(self) -> &'static str {
         match self {
             Self::YouTubePaused => youtfast_core::privacy::YOUTUBE_RATE_LIMITED,
+            Self::NotReachable => {
+                "The TV does not answer. Turn it on and check that it is on the same Wi-Fi network."
+            }
+            Self::NotOpened => "The TV did not open YouTube in time. Check the TV and try again.",
+            Self::AppSilent => {
+                "YouTube on the TV does not answer. Close it on the TV, then try again."
+            }
+            Self::Offline => {
+                "YouTube's servers do not answer. Check the internet connection of this device."
+            }
+            Self::NotLinked => "YouTube no longer knows this TV. Link it with a new code.",
+            Self::TvClosed => "YouTube was closed on the TV.",
             Self::Unavailable => "Could not start the TV connection. Try again.",
             Self::Failed => "The TV command failed. Check the TV and your network, then retry.",
             Self::TimedOut => "The TV did not respond in time. Check the TV before retrying.",
@@ -136,6 +160,10 @@ pub enum Request {
     FindYouTube(IpAddr),
     Link(String),
     Start {
+        /// Comes back in the replies, to tell them from those to an earlier try.
+        attempt: u64,
+        /// Not over the connection there is.
+        fresh: bool,
         device: Device,
         /// The video to play and the ones after it, which the TV plays by
         /// itself. Empty joins the TV and leaves what it shows.
@@ -167,8 +195,14 @@ pub enum Reply {
     Found(Device),
     /// A search ended.
     Scanned(Result<(), Error>),
-    /// The TV took the video; [`Reply::Playback`] says when it plays.
+    /// What a start waits for now.
+    Step {
+        attempt: u64,
+        step: Step,
+    },
+    /// The TV, with the address it was found at, took the video; [`Reply::Playback`] says when it plays.
     Started {
+        attempt: u64,
         device: Device,
         video: Option<String>,
         result: Result<(), Error>,
@@ -204,6 +238,8 @@ pub struct Playback {
     /// 0 to 100.
     pub volume: Option<f64>,
     pub ad: bool,
+    /// The connection is lost and being made again; the TV plays on.
+    pub lost: bool,
 }
 
 pub struct Worker {
@@ -348,14 +384,12 @@ async fn work(
                     scan.shutdown().await;
                     outgoing.send(Reply::Scanned(Ok(())));
                 }
-                let mut run = std::pin::pin!(execute(request, &mut connected, &gate));
-                // A TV can take minutes to start. Somebody who gives up or
-                // picks another video does not wait for it.
+                let mut run = std::pin::pin!(execute(request, &mut connected, &gate, &outgoing));
+                // Somebody who gives up, or picks another TV or video, does not
+                // wait for what a TV out of reach was asked before.
                 let reply = loop {
                     let gives_way = |newer: &Request| {
-                        checks
-                            || starts
-                                && matches!(newer, Request::Start { .. } | Request::Disconnect)
+                        checks || matches!(newer, Request::Start { .. } | Request::Disconnect)
                     };
                     if waiting.iter().any(gives_way) {
                         break None;
@@ -389,7 +423,12 @@ async fn work(
 }
 
 /// Each operation has one deadline.
-async fn execute(request: Request, connected: &mut Connected, gate: &RequestGate) -> Reply {
+async fn execute(
+    request: Request,
+    connected: &mut Connected,
+    gate: &RequestGate,
+    outgoing: &Outgoing,
+) -> Reply {
     match request {
         Request::CheckSponsor {
             enabled,
@@ -409,8 +448,10 @@ async fn execute(request: Request, connected: &mut Connected, gate: &RequestGate
         Request::Disconnect => {
             if let Some((_, mut session)) = connected.take() {
                 // The TV then stops showing this device as connected. It
-                // plays on either way.
-                let _ = tokio::time::timeout(Duration::from_secs(3), session.leave()).await;
+                // plays on either way, so nobody waits for the answer.
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), session.leave()).await;
+                });
             }
             Reply::Disconnected
         }
@@ -429,24 +470,33 @@ async fn execute(request: Request, connected: &mut Connected, gate: &RequestGate
                 .map(|(screen, name)| vec![linked(screen, name)]),
         ),
         Request::Start {
-            device,
+            attempt,
+            fresh,
+            mut device,
             videos,
             seconds,
         } => {
-            let result = tokio::time::timeout(
-                START_DEADLINE,
-                start(&device, &videos, seconds, connected, gate),
-            )
-            .await
-            .unwrap_or(Err(Error::TimedOut));
+            let result = if reachable(&device) && videos.iter().all(|video| video_id(video)) {
+                let start = connect::Start {
+                    videos: &videos,
+                    seconds,
+                    fresh,
+                    gate,
+                    step: &|step| outgoing.send(Reply::Step { attempt, step }),
+                };
+                connect::start(&mut device, connected, start).await
+            } else {
+                Err(Error::InvalidRequest)
+            };
             Reply::Started {
+                attempt,
                 device,
                 video: videos.into_iter().next(),
                 result,
             }
         }
         Request::Control { device, control } => {
-            let result = tokio::time::timeout(DEADLINE, steer(&device, control, connected))
+            let result = tokio::time::timeout(COMMAND_DEADLINE, steer(&device, control, connected))
                 .await
                 .unwrap_or(Err(Error::TimedOut));
             Reply::Controlled { control, result }
@@ -456,7 +506,7 @@ async fn execute(request: Request, connected: &mut Connected, gate: &RequestGate
             video,
             next,
         } => Reply::Queued(
-            tokio::time::timeout(DEADLINE, async {
+            tokio::time::timeout(COMMAND_DEADLINE, async {
                 if !video_id(&video) {
                     return Err(Error::InvalidRequest);
                 }
@@ -465,39 +515,6 @@ async fn execute(request: Request, connected: &mut Connected, gate: &RequestGate
             .await
             .unwrap_or(Err(Error::TimedOut)),
         ),
-    }
-}
-
-async fn start(
-    device: &Device,
-    videos: &[String],
-    seconds: u32,
-    connected: &mut Connected,
-    gate: &RequestGate,
-) -> Result<(), Error> {
-    if !reachable(device) || !videos.iter().all(|video| video_id(video)) {
-        return Err(Error::InvalidRequest);
-    }
-    // The next video on the TV in use needs no new connection.
-    if let Ok(session) = session(connected, device)
-        && !videos.is_empty()
-    {
-        match session.play(videos, seconds).await {
-            Ok(()) => return Ok(()),
-            Err(Error::YouTubePaused) => return Err(Error::YouTubePaused),
-            Err(_) => {}
-        }
-    }
-    *connected = None;
-    let session = lounge_session(device, gate).await?;
-    let (_, session) = connected.insert((device.clone(), session));
-    if videos.is_empty() {
-        session.ask().await
-    } else {
-        session.play(videos, seconds).await?;
-        // For the volume slider, which can wait.
-        let _ = session.ask_volume().await;
-        Ok(())
     }
 }
 
@@ -581,34 +598,6 @@ fn video_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-}
-
-/// Joins a YouTube app already on screen, so the TV keeps what it shows;
-/// otherwise (or when that screen refuses a session) launches it fresh.
-async fn lounge_session(device: &Device, gate: &RequestGate) -> Result<lounge::Session, Error> {
-    let endpoint = match &device.protocol {
-        Protocol::Linked { screen } => {
-            return lounge::Session::connect(screen, gate).await;
-        }
-        Protocol::YouTube { endpoint } => endpoint.clone(),
-        Protocol::GoogleCast => match castv2::open_youtube(device.host).await {
-            Ok(screen) => return lounge::Session::connect(&screen, gate).await,
-            // Many Cast TVs answer DIAL too.
-            Err(error) => match dial::find(device.host).await.map(|found| found.protocol) {
-                Ok(Protocol::YouTube { endpoint }) => endpoint,
-                _ => return Err(error),
-            },
-        },
-    };
-    if let Some(screen) = dial::running_screen(&endpoint, device.host).await? {
-        match lounge::Session::connect(&screen, gate).await {
-            Ok(session) => return Ok(session),
-            Err(Error::YouTubePaused) => return Err(Error::YouTubePaused),
-            Err(_) => (),
-        }
-    }
-    let screen = dial::launch(&endpoint, device.host).await?;
-    lounge::Session::connect(&screen, gate).await
 }
 
 /// Whether a segment should be auto-skipped on Cast: configured as `AutoSkip`

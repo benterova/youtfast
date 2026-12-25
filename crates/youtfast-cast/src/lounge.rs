@@ -3,7 +3,7 @@
 //! Protocol references: ytcast/youtube/remote.go and casttube/YouTubeSession.py.
 //! No browser data, cookies, response bodies or transport errors are exported.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use youtfast_youtube::backoff::{RequestGate, RequestIntent};
@@ -14,8 +14,20 @@ pub(super) const BASE: &str = "https://www.youtube.com/api/lounge";
 const LIMIT: usize = 256 * 1024;
 /// How long one request waits for the TV to say something.
 const LISTEN: Duration = Duration::from_secs(50);
-/// Failures in a row, with longer and longer pauses, before the TV counts as gone.
-const FAILURES: u32 = 6;
+/// Failures in a row, up to [`PAUSE`] apart, before the TV counts as gone: some
+/// minutes, since it plays on while this device is out of reach.
+const FAILURES: u32 = 30;
+const PAUSE: Duration = Duration::from_secs(8);
+/// How long a TV that left the session may take to come back.
+const AWAY: Duration = Duration::from_secs(8);
+/// One request, and how often it is made before YouTube counts as out of reach.
+/// A connection can be dead without saying so, after a sleep or on another
+/// access point; the next try uses a new one.
+const REQUEST: Duration = Duration::from_secs(4);
+const TRIES: usize = 3;
+/// For the TV to join its session, and for news of the video sent to it.
+const JOIN: Duration = Duration::from_secs(3);
+const NEWS: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Status {
@@ -29,8 +41,14 @@ struct Status {
     news: bool,
     /// And `seconds` came with it.
     moved: bool,
-    /// The TV left the session.
-    gone: bool,
+    /// Whether the TV is in the session, as far as it is known.
+    screen: Option<bool>,
+    /// The TV left the session, and when.
+    left: Option<Instant>,
+    /// It came back and has not said yet what it plays.
+    returned: bool,
+    /// It came back with nothing to play: its app was started anew.
+    empty: bool,
 }
 
 impl Status {
@@ -45,6 +63,13 @@ impl Status {
         }
         super::sponsor_target(self.seconds?, segments, categories)
     }
+}
+
+/// Videos the TV has not said anything about yet.
+struct Sent {
+    videos: Vec<String>,
+    seconds: u32,
+    asked: u8,
 }
 
 pub struct Session {
@@ -64,13 +89,20 @@ pub struct Session {
     failures: u32,
     /// What was heard is old; ask the TV before listening on.
     ask_first: bool,
+    sent: Option<Sent>,
+    /// The TV joined after the videos were sent, so it never got them.
+    send_again: bool,
+    /// [`AWAY`]; tests shorten it.
+    away: Duration,
+    /// The user was told that the connection is lost.
+    lost: bool,
 }
 
 fn client() -> Result<reqwest::Client, Error> {
     youtfast_youtube::innertube::http()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(REQUEST)
         .build()
         .map_err(|_| Error::Unavailable)
 }
@@ -93,14 +125,59 @@ impl Session {
             status: Status::default(),
             failures: 0,
             ask_first: false,
+            sent: None,
+            send_again: false,
+            away: AWAY,
+            lost: false,
         };
         session.bind().await?;
         Ok(session)
     }
 
+    /// Whether the next video can use this connection.
+    pub(super) fn healthy(&self) -> bool {
+        self.failures == 0 && self.status.left.is_none() && self.status.screen != Some(false)
+    }
+
+    fn renew_client(&mut self) {
+        if let Ok(client) = client() {
+            self.client = client;
+        }
+    }
+
+    /// Waits a moment for a TV that is known not to be there yet. One that does
+    /// not come is sent the video all the same, and again if it joins later.
+    pub(super) async fn await_screen(&mut self) -> Result<(), Error> {
+        let end = Instant::now() + JOIN;
+        while self.status.screen == Some(false) && Instant::now() < end {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.poll_once(left).await {
+                Ok(()) | Err(Error::TimedOut) => {}
+                Err(Error::YouTubePaused) => return Err(Error::YouTubePaused),
+                Err(_) => break,
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::listen`] asks what the TV plays and how loud.
+    pub(super) fn ask_soon(&mut self) {
+        self.ask_first = true;
+    }
+
     /// A fresh token and channel for the same screen. An idle channel expires
     /// on YouTube's side; the TV keeps playing meanwhile.
     async fn bind(&mut self) -> Result<(), Error> {
+        for _ in 0..TRIES {
+            match self.bind_once().await {
+                Err(Error::Offline | Error::TimedOut) => self.renew_client(),
+                result => return result,
+            }
+        }
+        Err(Error::Offline)
+    }
+
+    async fn bind_once(&mut self) -> Result<(), Error> {
         let data = fetch(
             &self.gate,
             self.client
@@ -161,8 +238,17 @@ impl Session {
 
     async fn command(&mut self, command: &str, values: &[(&str, String)]) -> Result<(), Error> {
         match self.send(command, values).await {
-            Err(Error::ConnectionExpired) => {
+            // It may have arrived, and twice would queue the video twice.
+            Err(Error::TimedOut) if matches!(command, "addVideo" | "insertVideo") => {
+                Err(Error::TimedOut)
+            }
+            Err(error @ (Error::ConnectionExpired | Error::Offline | Error::TimedOut)) => {
+                if error != Error::ConnectionExpired {
+                    self.renew_client();
+                }
                 self.bind().await?;
+                // The new channel only tells what changes from now on.
+                self.ask_first = true;
                 self.send(command, values).await
             }
             result => result,
@@ -243,8 +329,16 @@ impl Session {
         let first = videos.first().ok_or(Error::InvalidRequest)?;
         self.status = Status {
             volume: self.status.volume,
+            screen: self.status.screen,
+            left: self.status.left,
             ..Status::default()
         };
+        self.send_again = false;
+        self.sent = Some(Sent {
+            videos: videos.to_vec(),
+            seconds,
+            asked: 0,
+        });
         self.command(
             "setPlaylist",
             &[
@@ -302,10 +396,10 @@ impl Session {
     /// After a sleep: connections made before it may be dead without saying
     /// so, and the TV went on. [`Self::listen`] then asks what it plays now.
     pub(super) fn refresh(&mut self) {
-        if let Ok(client) = client() {
-            self.client = client;
-        }
+        self.renew_client();
         self.failures = 0;
+        // It may have come and gone meanwhile.
+        self.status.left = None;
         self.ask_first = true;
     }
 
@@ -313,7 +407,8 @@ impl Session {
     /// drop at any point: events not acknowledged come again.
     pub async fn listen(&mut self) -> Option<Playback> {
         loop {
-            if self.status.gone {
+            let away = self.status.left.map(|left| left.elapsed());
+            if self.status.empty || away.is_some_and(|away| away >= self.away) {
                 return None;
             }
             if let Some(playback) = self.report() {
@@ -321,19 +416,43 @@ impl Session {
             }
             if self.failures > 0 {
                 let pause = Duration::from_secs(1 << self.failures.min(5));
-                tokio::time::sleep(pause).await;
+                tokio::time::sleep(pause.min(PAUSE)).await;
             }
-            let heard = if self.ask_first {
+            // How long silence is no reason to do something.
+            let wait = match (away, &self.sent) {
+                (Some(away), _) => self.away.saturating_sub(away),
+                (None, Some(sent)) if sent.asked < 3 => NEWS,
+                (None, _) => LISTEN,
+            };
+            let asking = self.ask_first;
+            let heard = if self.send_again
+                && let Some(sent) = self.sent.take()
+            {
+                self.play(&sent.videos, sent.seconds).await
+            } else if self.ask_first {
                 // The network can take a moment to come back, so an answer
                 // that does not come counts as a failure here.
                 let asked = self.ask().await;
                 self.ask_first = asked.is_err();
-                asked.map_err(|error| match error {
-                    Error::TimedOut => Error::Failed,
-                    error => error,
-                })
+                asked
             } else {
-                self.poll_once(LISTEN).await
+                match self.poll_once(wait).await {
+                    // Nothing happened, or the connection is dead: the answer
+                    // to a question on a new one tells.
+                    Err(Error::TimedOut) if wait == LISTEN => {
+                        self.renew_client();
+                        self.ask_first = true;
+                        Ok(())
+                    }
+                    Err(Error::TimedOut) => {
+                        if let Some(sent) = &mut self.sent {
+                            sent.asked = sent.asked.saturating_add(1);
+                            self.ask_first = true;
+                        }
+                        Ok(())
+                    }
+                    result => result,
+                }
             };
             let heard = match heard {
                 Err(Error::ConnectionExpired) => match self.bind().await {
@@ -344,13 +463,33 @@ impl Session {
                 result => result,
             };
             match heard {
-                Ok(()) | Err(Error::TimedOut) => self.failures = 0,
-                // YouTube asked for a pause; the TV is still there.
-                Err(Error::YouTubePaused) => self.failures = FAILURES - 1,
-                Err(_) => {
+                Ok(()) => {
+                    // The TV went on meanwhile.
+                    if self.failures > 0 && !asking {
+                        self.ask_first = true;
+                    }
+                    self.failures = 0;
+                    if std::mem::take(&mut self.lost) {
+                        super::connect::note("connection back", Instant::now());
+                        self.status.news = true;
+                    }
+                }
+                Err(Error::YouTubePaused) => {
+                    // YouTube asked for a pause; the TV is still there.
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+                Err(error) => {
                     self.failures += 1;
+                    self.renew_client();
                     if self.failures >= FAILURES {
                         return None;
+                    }
+                    // One refused request says little; `Offline` comes after
+                    // several tries.
+                    let lost = error == Error::Offline || self.failures > 1;
+                    if lost && !std::mem::replace(&mut self.lost, true) {
+                        super::connect::note("connection lost", Instant::now());
+                        self.status.news = true;
                     }
                 }
             }
@@ -371,6 +510,7 @@ impl Session {
             duration: status.duration,
             volume: status.volume,
             ad: status.ad,
+            lost: self.lost,
         })
     }
 
@@ -510,7 +650,20 @@ impl Session {
                     "S" => self.gsid = data.as_str().unwrap_or_default().to_owned(),
                     "nowPlaying" | "onStateChange" => {
                         self.status.news = true;
-                        if let Some(video) = data["videoId"].as_str() {
+                        let video = data["videoId"].as_str().filter(|video| !video.is_empty());
+                        if name == "nowPlaying" {
+                            self.status.empty = self.status.returned && video.is_none();
+                            self.status.returned = false;
+                        }
+                        if let Some(video) = video {
+                            self.present(true);
+                            if self
+                                .sent
+                                .as_ref()
+                                .is_some_and(|sent| sent.videos.iter().any(|sent| sent == video))
+                            {
+                                self.sent = None;
+                            }
                             if self.status.video.as_deref() != Some(video) {
                                 self.status.seconds = None;
                                 self.status.state = None;
@@ -544,13 +697,49 @@ impl Session {
                             self.status.news = true;
                         }
                     }
-                    "loungeScreenDisconnected" => self.status.gone = true,
+                    "loungeStatus" => {
+                        if let Some(present) = screen_listed(&data["devices"]) {
+                            self.present(present);
+                        }
+                    }
+                    "loungeScreenConnected" => self.present(true),
+                    "loungeScreenDisconnected" => {
+                        self.present(false);
+                        self.status.left.get_or_insert_with(Instant::now);
+                    }
                     _ => {}
                 }
             }
         }
         Ok(())
     }
+
+    fn present(&mut self, present: bool) {
+        let joined = present && self.status.screen.replace(present) == Some(false);
+        if !present {
+            self.status.screen = Some(false);
+            return;
+        }
+        if joined && self.sent.is_some() {
+            self.send_again = true;
+        } else if self.status.left.is_some() {
+            self.status.returned = true;
+            self.ask_first = true;
+        }
+        self.status.left = None;
+    }
+}
+
+/// Whether a TV is among the devices of a session, which come as JSON in a
+/// text. Nothing if they cannot be read.
+fn screen_listed(devices: &Value) -> Option<bool> {
+    let parsed: Value = serde_json::from_str(devices.as_str()?).ok()?;
+    let devices = parsed.as_array()?;
+    Some(
+        devices
+            .iter()
+            .any(|device| device["type"] == "LOUNGE_SCREEN"),
+    )
 }
 
 /// Exchanges the code shown under the TV's "Link with TV code" for its screen
@@ -658,7 +847,7 @@ async fn fetch(gate: &RequestGate, request: reqwest::RequestBuilder) -> Result<V
                 error.is_timeout(),
                 error.is_body()
             );
-            if error.is_timeout() { Error::TimedOut } else { Error::Failed }
+            if error.is_timeout() { Error::TimedOut } else { Error::Offline }
         })?;
     #[cfg(test)]
     eprintln!("Lounge response status: {}", response.status().as_u16());
@@ -671,7 +860,7 @@ async fn fetch(gate: &RequestGate, request: reqwest::RequestBuilder) -> Result<V
         );
         return Err(Error::YouTubePaused);
     }
-    if matches!(response.status().as_u16(), 400 | 401 | 403 | 404) {
+    if matches!(response.status().as_u16(), 400 | 401 | 403 | 404 | 410) {
         return Err(Error::ConnectionExpired);
     }
     if !response.status().is_success() {
@@ -682,7 +871,7 @@ async fn fetch(gate: &RequestGate, request: reqwest::RequestBuilder) -> Result<V
         if error.is_timeout() {
             Error::TimedOut
         } else {
-            Error::Failed
+            Error::Offline
         }
     })? {
         if bytes.len() + chunk.len() > LIMIT {
