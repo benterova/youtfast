@@ -156,8 +156,8 @@ pub(super) async fn find(host: IpAddr) -> Result<Device, Error> {
         .filter(|(source, _)| *source == host)
         .map(|(_, location)| location)
     {
-        if let Ok(endpoint) = described(&client, host, location).await {
-            return Ok(device(host, endpoint));
+        if let Ok((endpoint, name)) = described(&client, host, location).await {
+            return Ok(device(host, endpoint, name));
         }
     }
     for (port, path) in [
@@ -167,22 +167,33 @@ pub(super) async fn find(host: IpAddr) -> Result<Device, Error> {
     ] {
         let endpoint = endpoint(host, port, path)?;
         if info(&client, &endpoint, host).await.is_ok() {
-            return Ok(device(host, endpoint));
+            return Ok(device(host, endpoint, None));
         }
     }
     Err(Error::NoYouTube)
 }
 
-fn device(host: IpAddr, endpoint: Url) -> Device {
+/// A TV's name for the list, without control characters.
+fn clean(name: &str) -> Option<String> {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+fn device(host: IpAddr, endpoint: Url, name: Option<String>) -> Device {
     Device {
         host,
-        name: "YouTube on TV".into(),
+        name: name.unwrap_or_else(|| "YouTube on TV".into()),
         protocol: Protocol::YouTube { endpoint },
     }
 }
 
-/// Follows a device description to its DIAL application URL.
-async fn described(client: &Client, host: IpAddr, location: Url) -> Result<Url, Error> {
+/// Follows a device description to its DIAL application URL and the TV's name.
+async fn described(
+    client: &Client,
+    host: IpAddr,
+    location: Url,
+) -> Result<(Url, Option<String>), Error> {
     let response = client
         .get(location)
         .send()
@@ -195,8 +206,40 @@ async fn described(client: &Client, host: IpAddr, location: Url) -> Result<Url, 
         .ok_or(Error::NoYouTube)?;
     let endpoint = Url::parse(&format!("{}/YouTube", base.trim_end_matches('/')))
         .map_err(|_| Error::InvalidResponse)?;
+    let name = body(response)
+        .await
+        .ok()
+        .and_then(|description| friendly_name(&description));
     info(client, &endpoint, host).await?;
-    Ok(endpoint)
+    Ok((endpoint, name))
+}
+
+fn friendly_name(description: &[u8]) -> Option<String> {
+    let mut reader = quick_xml::Reader::from_reader(description);
+    let mut name = None;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(element) if element.local_name().as_ref() == "friendlyName" => {
+                name = Some(String::new());
+            }
+            Event::Text(text) => {
+                if let Some(name) = &mut name {
+                    name.push_str(&text);
+                }
+            }
+            // An entity such as `&amp;` comes apart from the text around it.
+            Event::GeneralRef(entity) => {
+                if let Some(name) = &mut name {
+                    name.push_str(&format!("&{};", &*entity));
+                }
+            }
+            Event::End(_) if name.is_some() => {
+                return clean(&quick_xml::escape::unescape(&name?).ok()?);
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
 }
 
 fn endpoint(host: IpAddr, port: u16, path: &str) -> Result<Url, Error> {
@@ -317,36 +360,80 @@ impl Drop for Mdns {
     }
 }
 
-pub(super) async fn discover() -> Result<Vec<Device>, Error> {
-    let (hints, descriptions) = tokio::join!(mdns_hosts(), ssdp_descriptions());
+/// Searches the network and reports each TV as it answers. One TV can come
+/// more than once, by different ways; see [`super::add_device`].
+pub(super) async fn discover(found: impl Fn(Device)) -> Result<(), Error> {
     let client = client()?;
-    let mut found = Vec::new();
-    let mut tasks = tokio::task::JoinSet::new();
-    for (host, name) in hints.unwrap_or_default().into_iter().take(32) {
-        tasks.spawn(async move {
-            find(host).await.map(|mut device| {
-                device.name = name;
-                device
+    let (hosts, mut hints) = tokio::sync::mpsc::channel(32);
+    let (locations, mut descriptions) = tokio::sync::mpsc::channel(32);
+    let mut searches = tokio::task::JoinSet::new();
+    let announced = tokio::spawn(async move { mdns_hosts(&hosts).await });
+    let _stop = Abort(announced.abort_handle());
+    for socket in ssdp_sockets().await {
+        let locations = locations.clone();
+        searches.spawn(async move {
+            search_each(&socket, SSDP, Duration::from_secs(4), |host, location| {
+                let _ = locations.try_send((host, location));
             })
+            .await;
         });
     }
-    for (host, location) in descriptions.into_iter().take(32) {
-        let client = client.clone();
-        tasks.spawn(async move { Ok(device(host, described(&client, host, location).await?)) });
-    }
-    while let Some(result) = tasks.join_next().await {
-        if let Ok(Ok(device)) = result
-            && !found.iter().any(|known: &Device| known.host == device.host)
-        {
-            found.push(device);
+    drop(locations);
+    let mut seen = HashSet::new();
+    let mut tasks: tokio::task::JoinSet<Result<Device, Error>> = tokio::task::JoinSet::new();
+    let (mut mdns, mut ssdp) = (true, true);
+    while mdns || ssdp || !tasks.is_empty() {
+        tokio::select! {
+            hint = hints.recv(), if mdns => match hint {
+                Some(Hint::Cast(device)) => found(device),
+                Some(Hint::AirPlay(host, name)) => {
+                    tasks.spawn(async move {
+                        find(host).await.map(|mut device| {
+                            device.name = name;
+                            device
+                        })
+                    });
+                }
+                None => mdns = false,
+            },
+            description = descriptions.recv(), if ssdp => match description {
+                Some((host, location)) => {
+                    if seen.len() < 32 && seen.insert(location.clone()) {
+                        let client = client.clone();
+                        tasks.spawn(async move {
+                            let (endpoint, name) = described(&client, host, location).await?;
+                            Ok(device(host, endpoint, name))
+                        });
+                    }
+                }
+                None => ssdp = false,
+            },
+            Some(result) = tasks.join_next() => {
+                if let Ok(Ok(device)) = result {
+                    found(device);
+                }
+            }
         }
     }
-    Ok(found)
+    // Without either way to search, an empty list would be a lie.
+    announced.await.unwrap_or(Err(Error::Unavailable))
 }
 
-/// Addresses announced over mDNS, probed for a YouTube DIAL endpoint. Samsung
-/// and LG announce AirPlay; Android TV and Google TV announce Google Cast.
-async fn mdns_hosts() -> Result<Vec<(IpAddr, String)>, Error> {
+struct Abort(tokio::task::AbortHandle);
+
+impl Drop for Abort {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+enum Hint {
+    Cast(Device),
+    /// Samsung and LG announce AirPlay, and may have a YouTube DIAL endpoint.
+    AirPlay(IpAddr, String),
+}
+
+async fn mdns_hosts(hints: &tokio::sync::mpsc::Sender<Hint>) -> Result<(), Error> {
     let daemon = Mdns(ServiceDaemon::new().map_err(|_| Error::Unavailable)?);
     let airplay = daemon
         .0
@@ -357,38 +444,61 @@ async fn mdns_hosts() -> Result<Vec<(IpAddr, String)>, Error> {
         .browse("_googlecast._tcp.local.")
         .map_err(|_| Error::Unavailable)?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let mut hosts = Vec::new();
+    let mut seen = HashSet::new();
     loop {
-        let event = tokio::select! {
-            event = tokio::time::timeout_at(deadline, airplay.recv_async()) => event,
-            event = tokio::time::timeout_at(deadline, cast.recv_async()) => event,
+        let (event, is_cast) = tokio::select! {
+            event = tokio::time::timeout_at(deadline, cast.recv_async()) => (event, true),
+            event = tokio::time::timeout_at(deadline, airplay.recv_async()) => (event, false),
         };
         let Ok(Ok(event)) = event else { break };
-        if let ServiceEvent::ServiceResolved(info) = event {
-            let name = info
-                .get_property_val_str("fn")
-                .or_else(|| info.get_property_val_str("model"))
-                .unwrap_or("YouTube on TV");
-            let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
-            for host in info.get_addresses_v4() {
-                let host = IpAddr::V4(host);
-                if local_address(host)
-                    && !hosts.iter().any(|(ip, _)| *ip == host)
-                    && hosts.len() < 32
-                {
-                    hosts.push((host, name.clone()));
-                }
+        let ServiceEvent::ServiceResolved(info) = event else {
+            continue;
+        };
+        if is_cast
+            && (info.get_port() != super::castv2::PORT
+                || !shows_video(info.get_property_val_str("ca")))
+        {
+            continue;
+        }
+        let name = info
+            .get_property_val_str("fn")
+            .or_else(|| info.get_property_val_str("model"))
+            .and_then(clean);
+        for host in info.get_addresses_v4() {
+            let host = IpAddr::V4(host);
+            if !local_address(host) || seen.len() >= 64 || !seen.insert((host, is_cast)) {
+                continue;
+            }
+            let hint = if is_cast {
+                Hint::Cast(Device {
+                    host,
+                    name: name.clone().unwrap_or_else(|| "Google Cast".into()),
+                    protocol: Protocol::GoogleCast,
+                })
+            } else {
+                Hint::AirPlay(host, name.clone().unwrap_or_else(|| "YouTube on TV".into()))
+            };
+            if hints.send(hint).await.is_err() {
+                return Ok(());
             }
         }
     }
-    Ok(hosts)
+    Ok(())
+}
+
+/// The first bit of a Cast device's capabilities is a screen. Speakers lack it;
+/// a device that does not say is listed.
+fn shows_video(capabilities: Option<&str>) -> bool {
+    capabilities
+        .and_then(|bits| bits.parse::<u64>().ok())
+        .is_none_or(|bits| bits & 1 == 1)
 }
 
 const SSDP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250)), 1900);
 
 /// One socket per local IPv4 interface: with a VPN or container bridge the
 /// default route may not be the TV's network.
-async fn ssdp_descriptions() -> Vec<(IpAddr, Url)> {
+async fn ssdp_sockets() -> Vec<tokio::net::UdpSocket> {
     let mut addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -418,20 +528,7 @@ async fn ssdp_descriptions() -> Vec<(IpAddr, Url)> {
     {
         sockets.push(socket);
     }
-    let mut searches = tokio::task::JoinSet::new();
-    for socket in sockets {
-        searches.spawn(async move { search(&socket, SSDP, Duration::from_secs(4)).await });
-    }
-    let mut seen = HashSet::new();
-    let mut found = Vec::new();
-    while let Some(result) = searches.join_next().await {
-        for (host, location) in result.unwrap_or_default() {
-            if found.len() < 32 && seen.insert(location.clone()) {
-                found.push((host, location));
-            }
-        }
-    }
-    found
+    sockets
 }
 
 async fn bind(interface: Option<Ipv4Addr>) -> Result<tokio::net::UdpSocket, Error> {
@@ -459,12 +556,27 @@ async fn bind(interface: Option<Ipv4Addr>) -> Result<tokio::net::UdpSocket, Erro
     tokio::net::UdpSocket::from_std(socket.into()).map_err(|_| Error::Unavailable)
 }
 
-/// Sends the search three times, since one lost datagram would hide a TV.
+/// Everything a search finds in `wait`.
 async fn search(
     socket: &tokio::net::UdpSocket,
     target: SocketAddr,
     wait: Duration,
 ) -> Vec<(IpAddr, Url)> {
+    let mut found = Vec::new();
+    search_each(socket, target, wait, |host, location| {
+        found.push((host, location));
+    })
+    .await;
+    found
+}
+
+/// Sends the search three times, since one lost datagram would hide a TV.
+async fn search_each(
+    socket: &tokio::net::UdpSocket,
+    target: SocketAddr,
+    wait: Duration,
+    mut each: impl FnMut(IpAddr, Url),
+) {
     let message = format!(
         "M-SEARCH * HTTP/1.1\r\nHOST: {target}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n"
     );
@@ -477,7 +589,7 @@ async fn search(
     ];
     let mut sent = 0;
     let mut buffer = [0; 16 * 1024];
-    let mut found = Vec::new();
+    let mut found = HashSet::new();
     loop {
         if sent < resend.len() && tokio::time::Instant::now() >= start + resend[sent] {
             let _ = socket.send_to(message.as_bytes(), target).await;
@@ -490,8 +602,8 @@ async fn search(
             Ok(Ok((length, source))) => {
                 if local_address(source.ip()) && found.len() < 32 {
                     for location in locations(&buffer[..length], source.ip()) {
-                        if !found.iter().any(|(_, known)| *known == location) {
-                            found.push((source.ip(), location));
+                        if found.insert(location.clone()) {
+                            each(source.ip(), location);
                         }
                     }
                 }
@@ -502,7 +614,6 @@ async fn search(
             Err(_) => {}
         }
     }
-    found
 }
 
 /// Description URLs of a search reply, only on the replying address.

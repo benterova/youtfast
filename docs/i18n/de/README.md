@@ -172,14 +172,13 @@ HTTP-403-Fehlern führt. Der optionale Import einer Browsersitzung benötigt
 außerdem `python3` mit dem Modul `yt_dlp`. Siehe die
 [Voraussetzungen](user-guide.md#voraussetzungen).
 
-**Auf TV übertragen** unterstützt YouTube-TVs über natives DIAL/Lounge,
-einschließlich kompatibler Samsung-TVs ohne Chromecast. Die Unterstützung für
-Google Cast nutzt zusätzlich ein separat installiertes
-[`catt`](https://github.com/skorokithakis/catt)-Programm im `PATH`. Die
-Schaltfläche neben „Nur Audio“ im Player oder in der oberen Leiste öffnet die
-TV-Auswahl und die Fernbedienung. Ein TV kann auch über seine lokale IP gefunden
-werden. Einrichtung, unterstützte Ziele und Grenzen finden Sie unter
-[Auf TV übertragen](user-guide.md#auf-tv-übertragen).
+**Auf TV übertragen** spielt Videos auf einem Chromecast, einem TV mit Google
+Cast oder einem Smart-TV ab, dessen YouTube-App DIAL unterstützt, etwa
+kompatible Samsung-TVs, und braucht kein zusätzliches Programm. Andere TVs
+lassen sich mit dem Code verknüpfen, den ihre YouTube-App anzeigt. Solange die
+Verbindung besteht, steuern der Player von YouTFast und die Medientasten den TV.
+Einrichtung, unterstützte Ziele und Grenzen finden Sie unter [Auf TV
+übertragen](user-guide.md#auf-tv-übertragen).
 
 ## Hilfe gesucht
 

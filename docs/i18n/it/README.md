@@ -170,14 +170,13 @@ aprire gli URL dei flussi prima che diventino disponibili, causando errori HTTP
 anche `python3` con il modulo `yt_dlp`. Vedi i
 [requisiti](user-guide.md#requisiti).
 
-**Trasmetti alla TV** supporta le TV con YouTube tramite DIAL/Lounge nativi,
-comprese le TV Samsung compatibili senza Chromecast. Il supporto a Google Cast
-usa inoltre un eseguibile [`catt`](https://github.com/skorokithakis/catt)
-installato separatamente nel `PATH`. Il pulsante accanto a Solo audio nel player,
-o nella barra superiore, apre la scelta della TV e il telecomando. Una TV può
-anche essere trovata tramite il suo IP locale. Vedi
-[Trasmetti alla TV](user-guide.md#trasmetti-alla-tv) per configurazione,
-dispositivi supportati e limiti.
+**Trasmetti alla TV** riproduce i video su un Chromecast, una TV con Google Cast
+o una smart TV la cui app di YouTube supporta DIAL, come le TV Samsung
+compatibili, e non richiede strumenti extra. Altre TV possono essere collegate
+con il codice mostrato dalla loro app di YouTube. Finché è collegato, il player
+di YouTFast e i tasti multimediali controllano la TV. Vedi [Trasmetti alla
+TV](user-guide.md#trasmetti-alla-tv) per configurazione, dispositivi supportati
+e limiti.
 
 ## Cerchiamo aiuto
 

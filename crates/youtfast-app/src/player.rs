@@ -69,6 +69,8 @@ pub struct PipSnapshot {
     pub audio_only: bool,
     pub watching_live: bool,
     pub thumbnail: Option<Arc<str>>,
+    /// The TV that plays the video instead.
+    pub tv: Option<Arc<str>>,
     pub palette: Palette,
     pub interface_style: theme::InterfaceStyle,
     pub language: youtfast_i18n::Locale,
@@ -97,7 +99,11 @@ impl PipBridge {
         demo_synthetic_images: bool,
     ) -> bool {
         let mut shared = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let cover_video = state.watching.as_ref().filter(|_| state.audio_only);
+        let tv = state.cast.shown_tv(state.watching.as_ref());
+        let cover_video = state
+            .watching
+            .as_ref()
+            .filter(|_| state.audio_only || tv.is_some());
         let cover_id = cover_video.map(|video| video.id.as_str());
         let thumbnail = if shared.thumbnail_video_id.as_deref() == cover_id {
             shared.snapshot.thumbnail.clone()
@@ -117,6 +123,7 @@ impl PipBridge {
             audio_only: state.audio_only,
             watching_live: state.watching_live(),
             thumbnail,
+            tv: tv.map(Arc::from),
             palette: state.palette,
             interface_style: state.applied_interface_style,
             language: state.settings.language,
@@ -175,6 +182,7 @@ struct SnapshotKey<'a> {
     audio_only: bool,
     watching_live: bool,
     thumbnail: Option<&'a str>,
+    tv: Option<&'a str>,
     palette: Palette,
     interface_style: theme::InterfaceStyle,
     language: youtfast_i18n::Locale,
@@ -197,6 +205,7 @@ fn snapshot_key(snapshot: &PipSnapshot) -> SnapshotKey<'_> {
         audio_only: snapshot.audio_only,
         watching_live: snapshot.watching_live,
         thumbnail: snapshot.thumbnail.as_deref(),
+        tv: snapshot.tv.as_deref(),
         palette: snapshot.palette,
         interface_style: snapshot.interface_style,
         language: snapshot.language,

@@ -7,14 +7,19 @@ impl App {
     /// Remembers where the video being watched was left; a live stream has
     /// no such place.
     pub(crate) fn remember_position(&mut self) {
-        if let (Some(video), Some(player)) = (&self.state.watching, &self.player) {
-            let status = player.status();
-            if !status.idle && !video.live {
-                self.state
-                    .library
-                    .set_position(&video.id, status.position, status.duration);
-                self.save_library();
-            }
+        let status = self
+            .state
+            .cast
+            .status(self.state.watching.as_ref())
+            .or_else(|| self.player.as_ref().map(Mpv::status));
+        if let (Some(video), Some(status)) = (&self.state.watching, status)
+            && !status.idle
+            && !video.live
+        {
+            self.state
+                .library
+                .set_position(&video.id, status.position, status.duration);
+            self.save_library();
         }
     }
 

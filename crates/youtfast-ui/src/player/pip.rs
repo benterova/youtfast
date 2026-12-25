@@ -115,6 +115,7 @@ fn show_pip_contents(
             demo_synthetic_images: snapshot.demo_synthetic_images,
             held: None,
             poster: None,
+            tv: snapshot.tv.as_deref(),
         },
         status,
         surface,

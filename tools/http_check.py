@@ -4,7 +4,8 @@ docs/ARCHITECTURE.md ("Network" invariants) and AGENTS.md fix how YouTFast
 reaches the network: reqwest clients are built in three places only (the
 public pool in youtfast-http, InnerTube's OS-verified builder, the plain DIAL
 LAN client); the session's headers go out from the InnerTube client alone;
-TLS is never weakened; public responses are read with a size bound. This
+TLS is never weakened, except towards Google Cast devices on the local network,
+which have no public certificate (SELF_SIGNED_CAST); public responses are read with a size bound. This
 check flags code that steps outside those paths. It reads production code
 only: comments, `#[cfg(test)]` items, `#[test]` functions, test-only module
 files and the tests/, benches/ and examples/ directories are ignored.
@@ -67,6 +68,16 @@ WEAK_TLS = re.compile(
     r"\b(danger_accept_invalid_certs|danger_accept_invalid_hostnames|dangerous\s*\(\s*\)"
     r"|ServerCertVerifier|NoCertificateVerification|use_native_tls|tls_backend_native|native_tls"
     r"|https_only\s*\(\s*false)"
+)
+# Google Cast devices make their own certificate, so the Cast channel cannot use
+# public roots. The one file that accepts it may do so only to local addresses,
+# without reqwest, and nowhere else.
+SELF_SIGNED_CAST = "crates/youtfast-cast/src/castv2.rs"
+SELF_SIGNED_ALLOWED = re.compile(r"^(?:dangerous\b|ServerCertVerifier$)")
+SELF_SIGNED_RULES = (
+    (r"if\s+!\s*local_address\(host\)", "the Cast channel only opens local addresses"),
+    (r"\bPORT: u16 = 8009\b", "the Cast channel only opens the Cast port"),
+    (r"\.with_safe_default_protocol_versions\(", "TLS keeps rustls' safe protocol versions"),
 )
 COOKIE_JAR = re.compile(r"\.\s*(cookie_store|cookie_provider)\s*\(")
 SESSION_HEADER_NAME = re.compile(
@@ -143,7 +154,15 @@ def _construction(path, text, code):
 
 
 def _transport(path, text, clean, code):
+    if path == SELF_SIGNED_CAST:
+        for pattern, guarantee in SELF_SIGNED_RULES:
+            if not re.search(pattern, code):
+                yield (f"{path}:1: Cast channel lost `{pattern}`: {guarantee}")
+        if "reqwest" in code:
+            yield f"{path}:1: the Cast channel's certificate exception must not reach reqwest"
     for match in WEAK_TLS.finditer(code):
+        if path == SELF_SIGNED_CAST and SELF_SIGNED_ALLOWED.search(match[1]):
+            continue
         yield (f"{path}:{line(text, match.start())}: `{match[1]}` weakens or replaces TLS "
                "verification; keep rustls with the platform verifier or Mozilla roots")
     for match in COOKIE_JAR.finditer(code):

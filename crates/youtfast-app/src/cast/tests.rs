@@ -17,15 +17,31 @@ fn ready() -> State {
     }
 }
 
-fn monitoring() -> State {
+/// What the TV says while it plays.
+fn plays(video: &str) -> Playback {
+    Playback {
+        video: Some(video.into()),
+        playing: true,
+        ..Playback::default()
+    }
+}
+
+/// Connected, with the TV playing the video at `seconds`.
+fn connected(video: &Video, seconds: f64) -> State {
     let mut state = ready();
-    let video = Video::from_id("abcdefghijk".into());
-    state.prepare(Action::Start(device()), Some(&video), 0.0, 1);
+    state.prepare(Action::Start(device()), Some(video), seconds, 1);
     state.finish(Reply::Started {
         device: device(),
-        video: video.id.clone(),
+        video: Some(video.id.clone()),
         result: Ok(()),
     });
+    assert_eq!(state.finish(Reply::Playback(plays(&video.id))), None);
+    state
+}
+
+fn monitoring() -> State {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 0.0);
     state.receive_segments(
         &video.id,
         &[Segment {
@@ -59,7 +75,6 @@ fn sponsor_checks_are_opt_in_bounded_and_do_not_consume_remote_replies() {
         Some(Request::Control { .. })
     ));
     state.finish(Reply::SponsorChecked(Ok(Sponsor::default())));
-    assert!(state.busy());
     state.finish(Reply::Controlled {
         control: Control::Pause,
         result: Ok(()),
@@ -96,9 +111,9 @@ fn monitoring_ignores_other_videos_live_unconfirmed_and_disconnected_sessions() 
     state.session.as_mut().unwrap().confirmed = false;
     assert!(state.sponsor_request(true, categories, now).is_none());
     state.session.as_mut().unwrap().confirmed = true;
-    state.session.as_mut().unwrap().video.live = true;
+    state.session.as_mut().unwrap().video.as_mut().unwrap().live = true;
     assert!(state.sponsor_request(true, categories, now).is_none());
-    state.session.as_mut().unwrap().video.live = false;
+    state.session.as_mut().unwrap().video.as_mut().unwrap().live = false;
     state.prepare(Action::Disconnect, None, 0.0, 1);
     assert!(state.sponsor_request(true, categories, now).is_none());
     state.finish(Reply::Disconnected);
@@ -187,8 +202,25 @@ fn a_tv_code_links_like_a_search_and_adds_the_linked_tv() {
             screen: "synthetic".into(),
         },
     };
-    state.finish(Reply::Devices(Ok(vec![linked.clone()])));
-    assert_eq!(state.devices, [linked]);
+    let tv = LinkedTv {
+        screen: "synthetic".into(),
+        name: "Living room".into(),
+    };
+    assert_eq!(
+        state.finish(Reply::Devices(Ok(vec![linked.clone()]))),
+        Some(Outcome::Linked(tv.clone()))
+    );
+    assert_eq!(state.devices, std::slice::from_ref(&linked));
+    // The next run knows it without a code, until it is forgotten.
+    let mut state = State::default();
+    state.remember(&[tv]);
+    assert_eq!(state.devices, std::slice::from_ref(&linked));
+    assert!(
+        state
+            .prepare(Action::Forget(linked), None, 0.0, 0)
+            .is_none()
+    );
+    assert!(state.devices.is_empty());
 }
 
 #[test]
@@ -229,60 +261,55 @@ fn sponsor_checks_wait_longer_when_the_next_segment_is_far() {
 }
 
 #[test]
-fn discovery_starts_only_on_request_and_cannot_be_queued_repeatedly() {
-    let mut state = State::default();
-    assert!(!state.busy());
+fn a_search_lists_tvs_as_they_answer_and_drops_the_ones_that_are_gone() {
+    let mut state = ready();
+    state.remember(&[LinkedTv {
+        screen: "synthetic".into(),
+        name: "Attic".into(),
+    }]);
     assert!(matches!(
         state.prepare(Action::Open, None, 0.0, 1),
         Some(Request::Scan)
     ));
     assert!(state.open && state.scanning());
     assert!(state.prepare(Action::Scan, None, 0.0, 1).is_none());
-    state.finish(Reply::Scanned {
-        devices: Ok(vec![device()]),
-        helper_missing: false,
-    });
-    assert!(!state.busy());
-    assert!(state.prepare(Action::Open, None, 0.0, 1).is_none());
+    let mut other = device();
+    other.host = "192.168.1.21".parse().unwrap();
+    other.name = "Office".into();
+    state.finish(Reply::Found(other.clone()));
+    let names =
+        |state: &State| -> Vec<String> { state.devices.iter().map(|tv| tv.name.clone()).collect() };
+    assert_eq!(names(&state), ["Attic", "Living room", "Office"]);
+    state.finish(Reply::Scanned(Ok(())));
+    assert!(!state.scanning());
+    assert_eq!(names(&state), ["Attic", "Office"]);
     assert!(matches!(
         state.prepare(Action::Scan, None, 0.0, 1),
         Some(Request::Scan)
     ));
+    state.finish(Reply::Scanned(Err(Error::Unavailable)));
+    assert_eq!(names(&state), ["Attic", "Office"]);
 }
 
 #[test]
-fn a_missing_cast_helper_is_recorded_as_guidance_and_cleared_when_found() {
+fn a_tv_can_be_chosen_while_the_search_goes_on() {
     let mut state = State::default();
+    state.prepare(Action::Open, None, 0.0, 1);
+    state.finish(Reply::Found(device()));
+    let video = Video::from_id("abcdefghijk".into());
     assert!(matches!(
-        state.prepare(Action::Scan, None, 0.0, 0),
-        Some(Request::Scan)
+        state.prepare(Action::Start(device()), Some(&video), 0.0, 1),
+        Some(Request::Start { .. })
     ));
-    state.finish(Reply::Scanned {
-        devices: Ok(Vec::new()),
-        helper_missing: true,
-    });
-    assert!(state.searched);
-    assert!(state.helper_missing);
-    assert_eq!(state.error, None);
-    assert!(matches!(
-        state.prepare(Action::Scan, None, 0.0, 0),
-        Some(Request::Scan)
-    ));
-    state.finish(Reply::Scanned {
-        devices: Ok(vec![device()]),
-        helper_missing: false,
-    });
-    assert!(!state.helper_missing);
+    // The search cut short neither ends the start nor empties the list.
+    state.finish(Reply::Scanned(Ok(())));
+    assert!(state.starting());
+    assert_eq!(state.devices, [device()]);
 }
 
 #[test]
-fn sending_requires_a_video_and_a_discovered_device_and_deduplicates_clicks() {
+fn sending_requires_a_discovered_device_and_deduplicates_clicks() {
     let mut state = ready();
-    assert!(
-        state
-            .prepare(Action::Start(device()), None, 12.0, 2)
-            .is_none()
-    );
     let video = Video::from_id("abcdefghijk".into());
     let mut other = device();
     other.host = "192.168.1.21".parse().unwrap();
@@ -293,7 +320,7 @@ fn sending_requires_a_video_and_a_discovered_device_and_deduplicates_clicks() {
     );
     assert!(matches!(
         state.prepare(Action::Start(device()), Some(&video), 84.9, 2),
-        Some(Request::Start { seconds: 84, .. })
+        Some(Request::Start { seconds: 84, videos, .. }) if videos == ["abcdefghijk"]
     ));
     assert!(
         state
@@ -304,100 +331,259 @@ fn sending_requires_a_video_and_a_discovered_device_and_deduplicates_clicks() {
 }
 
 #[test]
-fn only_confirmation_returns_the_original_playback_generation_for_local_pause() {
+fn a_tv_joined_without_a_video_takes_the_next_one_opened() {
+    let mut state = ready();
+    assert!(matches!(
+        state.prepare(Action::Start(device()), None, 0.0, 2),
+        Some(Request::Start { videos, .. }) if videos.is_empty()
+    ));
+    let joined = Reply::Started {
+        device: device(),
+        video: None,
+        result: Ok(()),
+    };
+    assert_eq!(state.finish(joined), None);
+    assert!(state.session.as_ref().unwrap().status.idle);
+    let video = Video::from_id("abcdefghijk".into());
+    let Some(Request::Start {
+        videos, seconds, ..
+    }) = state.send(&video, 42.7, vec!["another_one".into()])
+    else {
+        panic!("not sent");
+    };
+    assert_eq!((videos.len(), seconds), (2, 42));
+    let status = state.status(Some(&video)).unwrap();
+    assert!(status.buffering && !status.idle);
+}
+
+#[test]
+fn the_handoff_names_the_original_playback_generation_for_local_pause() {
     let mut state = ready();
     let video = Video::from_id("abcdefghijk".into());
+    state.open = true;
     state.prepare(Action::Start(device()), Some(&video), 84.0, 41);
     // The caller compares both id and generation, even after reopening
     // this same id. The currently open video is never substituted here.
     let pause = state.finish(Reply::Started {
         device: device(),
-        video: video.id.clone(),
+        video: Some(video.id.clone()),
         result: Ok(()),
     });
-    assert_eq!(pause, Some((video.id, 41)));
+    assert_eq!(
+        pause,
+        Some(Outcome::HandOff {
+            video: video.id.clone(),
+            generation: 41
+        })
+    );
+    assert!(!state.open, "the picker is done");
+    assert!(!state.session.as_ref().unwrap().confirmed);
+    state.finish(Reply::Playback(plays(&video.id)));
     assert!(state.session.as_ref().unwrap().confirmed);
 }
 
 #[test]
-fn failed_confirmation_keeps_stop_available_without_pausing_local_playback() {
-    let mut state = ready();
-    let video = Video::from_id("abcdefghijk".into());
-    state.prepare(Action::Start(device()), Some(&video), 0.0, 1);
-    assert!(
-        state
-            .finish(Reply::Started {
-                device: device(),
-                video: video.id,
-                result: Err(Error::TimedOut)
-            })
-            .is_none()
-    );
-    assert!(!state.session.as_ref().unwrap().confirmed);
-    assert!(matches!(
-        state.prepare(Action::Control(Control::Stop), None, 0.0, 2),
-        Some(Request::Control {
-            control: Control::Stop,
-            ..
-        })
-    ));
-    state.finish(Reply::Controlled {
-        control: Control::Stop,
-        result: Err(Error::Failed),
-    });
-    assert!(state.session.is_some());
-    state.prepare(Action::Control(Control::Stop), None, 0.0, 2);
-    state.finish(Reply::Controlled {
-        control: Control::Stop,
-        result: Ok(()),
-    });
-    assert!(state.session.is_none());
-}
-
-#[test]
-fn live_starts_at_the_edge_and_missing_helper_keeps_local_playback_and_retry_available() {
+fn a_failed_start_leaves_local_playback_alone_and_can_be_retried() {
     let mut state = ready();
     let mut video = Video::from_id("abcdefghijk".into());
     video.live = true;
+    // Live starts at its edge.
     assert!(matches!(
         state.prepare(Action::Start(device()), Some(&video), 5000.0, 1),
         Some(Request::Start { seconds: 0, .. })
     ));
+    let failed = Reply::Started {
+        device: device(),
+        video: Some(video.id.clone()),
+        result: Err(Error::TimedOut),
+    };
+    assert_eq!(state.finish(failed), None);
+    assert!(state.session.is_none() && !state.busy());
+    assert_eq!(state.error, Some(Error::TimedOut));
     assert!(
         state
-            .finish(Reply::Started {
-                device: device(),
-                video: video.id,
-                result: Err(Error::MissingHelper)
-            })
-            .is_none()
+            .prepare(Action::Start(device()), Some(&video), 0.0, 1)
+            .is_some()
     );
-    assert!(state.session.is_none());
-    assert!(!state.busy());
-    assert_eq!(state.error, Some(Error::MissingHelper));
-    assert!(matches!(
-        state.prepare(Action::Scan, None, 0.0, 2),
-        Some(Request::Scan)
-    ));
 }
 
 #[test]
-fn disconnect_is_local_and_never_sends_a_stop_command() {
-    let mut state = ready();
+fn stop_ends_the_session_only_once_the_tv_did_it() {
     let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 30.0);
+    for result in [Err(Error::Failed), Ok(())] {
+        assert!(matches!(
+            state.prepare(Action::Control(Control::Stop), None, 0.0, 2),
+            Some(Request::Control {
+                control: Control::Stop,
+                ..
+            })
+        ));
+        assert!(state.session.is_some());
+        let outcome = state.finish(Reply::Controlled {
+            control: Control::Stop,
+            result,
+        });
+        assert_eq!(state.session.is_none(), result.is_ok());
+        assert_eq!(outcome.is_some(), result.is_ok());
+    }
+}
+
+#[test]
+fn the_tv_moves_its_position_only_while_it_plays() {
+    let mut video = Video::from_id("abcdefghijk".into());
+    video.duration = Some(100.0);
+    let mut state = connected(&video, 30.0);
+    let session = state.session.as_mut().unwrap();
+    let start = session.at;
+    let after = |seconds| start + Duration::from_secs(seconds);
+    session.tick(after(5));
+    assert!((session.status.position - 35.0).abs() < 0.1);
+    let said = |playing, waiting, ad| Playback {
+        playing,
+        waiting,
+        ad,
+        ..plays("abcdefghijk")
+    };
+    for (playback, paused, buffering) in [
+        (said(false, false, false), true, false),
+        (said(false, true, false), false, true),
+        (said(true, false, true), false, true),
+    ] {
+        session.hear(&playback, after(5));
+        assert_eq!(session.status.paused, paused);
+        assert_eq!(session.status.buffering, buffering);
+        session.tick(after(9));
+        session.at = after(5);
+        assert!((session.status.position - 35.0).abs() < 0.1);
+    }
+    session.hear(&plays("abcdefghijk"), after(5));
+    session.tick(after(500));
+    assert_eq!(session.status.position, 100.0);
+}
+
+#[test]
+fn a_command_shows_at_once_and_older_news_does_not_undo_it() {
+    let mut video = Video::from_id("abcdefghijk".into());
+    video.duration = Some(600.0);
+    let mut state = connected(&video, 30.0);
+    for control in [Control::SeekTo(300), Control::Volume(80)] {
+        assert!(
+            state
+                .prepare(Action::Control(control), None, 0.0, 1)
+                .is_some()
+        );
+        assert!(!state.busy(), "the next command does not wait");
+    }
+    let session = state.session.as_mut().unwrap();
+    let old = Playback {
+        position: Some(31.0),
+        volume: Some(20.0),
+        ..plays("abcdefghijk")
+    };
+    let now = session.at;
+    session.hear(&old, now);
+    assert!(session.status.position >= 300.0);
+    assert_eq!(session.status.volume, 80.0);
+    session.hear(&old, now + SETTLE * 2);
+    assert_eq!(session.status.position, 31.0);
+    assert_eq!(session.status.volume, 20.0);
+}
+
+#[test]
+fn the_app_follows_the_tv_to_another_video_but_not_back_to_the_last_one() {
+    let first = Video::from_id("abcdefghijk".into());
+    let second = Video::from_id("another_one".into());
+    let mut state = connected(&first, 0.0);
+    state.send(&second, 0.0, Vec::new());
+    // The TV still shows the first one for a moment.
+    assert_eq!(state.finish(Reply::Playback(plays(&first.id))), None);
+    assert!(!state.session.as_ref().unwrap().confirmed);
+    assert_eq!(state.finish(Reply::Playback(plays(&second.id))), None);
+    assert!(state.session.as_ref().unwrap().confirmed);
+    assert_eq!(
+        state.finish(Reply::Playback(plays("third_video"))),
+        Some(Outcome::Follow("third_video".into()))
+    );
+}
+
+#[test]
+fn a_tv_that_leaves_gives_its_position_back() {
+    let mut video = Video::from_id("abcdefghijk".into());
+    video.duration = Some(600.0);
+    let mut state = connected(&video, 120.0);
+    let Some(Outcome::Back {
+        video: back,
+        position,
+        duration,
+    }) = state.finish(Reply::Ended)
+    else {
+        panic!("nothing given back");
+    };
+    assert_eq!((back.id, duration), (video.id.clone(), 600.0));
+    assert!((120.0..121.0).contains(&position));
+    assert!(state.status(Some(&video)).is_none());
+}
+
+#[test]
+fn the_controls_show_the_tv_only_for_the_video_it_plays() {
+    let video = Video::from_id("abcdefghijk".into());
+    let state = connected(&video, 0.0);
+    assert!(state.status(Some(&video)).is_some());
+    assert!(
+        state
+            .status(Some(&Video::from_id("another_one".into())))
+            .is_none()
+    );
+    assert!(state.status(None).is_none());
+}
+
+#[test]
+fn the_tv_gets_the_queue_then_what_autoplay_would_play() {
+    let videos: Vec<_> = (0..60)
+        .map(|index| Video::from_id(format!("video{index:06}")))
+        .collect();
+    let mut state = super::super::State {
+        watching: Some(videos[2].clone()),
+        up_next: videos.clone(),
+        queue: vec![videos[50].clone(), videos[4].clone()],
+        ..Default::default()
+    };
+    state.settings.autoplay = true;
+    let after = state.after_this();
+    assert_eq!(
+        after[..4],
+        ["video000050", "video000004", "video000003", "video000005"]
+    );
+    assert_eq!(after.len(), AFTER);
+    state.settings.autoplay = false;
+    assert_eq!(state.after_this(), ["video000050", "video000004"]);
+    state.playback_loop = true;
+    assert!(state.after_this().is_empty());
+}
+
+#[test]
+fn disconnect_is_local_never_sends_a_stop_and_cancels_a_start() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = ready();
     state.prepare(Action::Start(device()), Some(&video), 0.0, 1);
-    state.finish(Reply::Started {
-        device: device(),
-        video: video.id,
-        result: Ok(()),
-    });
-    assert!(matches!(
-        state.prepare(Action::Disconnect, None, 0.0, 2),
-        Some(Request::Disconnect)
-    ));
-    state.finish(Reply::Disconnected);
-    assert!(!state.busy());
-    assert!(state.session.is_none());
+    for mut state in [state, connected(&video, 0.0)] {
+        assert!(matches!(
+            state.prepare(Action::Disconnect, None, 0.0, 2),
+            Some(Request::Disconnect)
+        ));
+        assert!(!state.busy());
+        assert!(state.session.is_none());
+        // An answer that was already on its way.
+        let late = Reply::Started {
+            device: device(),
+            video: Some(video.id.clone()),
+            result: Ok(()),
+        };
+        assert_eq!(state.finish(late), None);
+        assert_eq!(state.finish(Reply::Disconnected), None);
+        assert!(state.session.is_none());
+    }
 }
 
 #[test]

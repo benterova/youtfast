@@ -69,6 +69,9 @@ impl PlaybackRequest {
 
 impl App {
     pub(crate) fn reload_playback(&mut self, enable_captions: bool) {
+        if self.casting() {
+            return;
+        }
         let (Some(player), Some(video)) = (&mut self.player, &self.state.watching) else {
             return;
         };

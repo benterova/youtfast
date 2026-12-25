@@ -1,6 +1,6 @@
 //! Actions on the video playing: pause, seek, volume, chapters, the mini player.
 
-use crate::{Action, App, Instant, Mpv, VOLUME_SAVE_AFTER, View, navigation, util, watch};
+use crate::{Action, App, Instant, VOLUME_SAVE_AFTER, View, navigation, util, watch};
 
 impl App {
     pub(super) fn toggle_transcript(&mut self) {
@@ -12,11 +12,9 @@ impl App {
     }
 
     pub(super) fn seek_chapter(&mut self, ctx: &egui::Context, forward: bool) {
-        if let (Some(status), Some(details)) = (
-            self.player.as_ref().map(Mpv::status),
-            self.state.details.ready(),
-        ) && let Some(seconds) =
-            navigation::chapter_target(&details.chapters, status.position, forward)
+        if let (Some(status), Some(details)) = (self.shown_status(), self.state.details.ready())
+            && let Some(seconds) =
+                navigation::chapter_target(&details.chapters, status.position, forward)
         {
             self.apply(
                 ctx,
@@ -103,8 +101,8 @@ impl App {
     }
 
     pub(super) fn copy_link_at_current_time(&mut self, ctx: &egui::Context) {
-        if let (Some(video), Some(player)) = (&self.state.watching, &self.player) {
-            let position = player.status().position;
+        if let (Some(video), Some(status)) = (&self.state.watching, self.shown_status()) {
+            let position = status.position;
             let seconds = if position.is_finite() {
                 position.max(0.0) as u64
             } else {

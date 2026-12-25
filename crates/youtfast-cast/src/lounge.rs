@@ -8,25 +8,32 @@ use std::time::Duration;
 use serde_json::Value;
 use youtfast_youtube::backoff::{RequestGate, RequestIntent};
 
-use super::{Control, Error, Sponsor};
+use super::{Control, Error, Playback, Sponsor};
 
 const BASE: &str = "https://www.youtube.com/api/lounge";
 const LIMIT: usize = 256 * 1024;
+/// How long one request waits for the TV to say something.
+const LISTEN: Duration = Duration::from_secs(50);
+/// Failures in a row, with longer and longer pauses, before the TV counts as gone.
+const FAILURES: u32 = 6;
 
 #[derive(Default)]
 struct Status {
     video: Option<String>,
     state: Option<i64>,
     seconds: Option<f64>,
+    duration: Option<f64>,
     volume: Option<f64>,
     ad: bool,
+    /// Something to report came since the last [`Session::report`].
+    news: bool,
+    /// And `seconds` came with it.
+    moved: bool,
+    /// The TV left the session.
+    gone: bool,
 }
 
 impl Status {
-    fn playing(&self, video: &str) -> bool {
-        self.video.as_deref() == Some(video) && self.state == Some(1)
-    }
-
     fn sponsor_target(
         &self,
         video: &str,
@@ -54,6 +61,7 @@ pub struct Session {
     offset: u64,
     aid: u64,
     status: Status,
+    failures: u32,
 }
 
 impl Session {
@@ -77,6 +85,7 @@ impl Session {
             offset: 0,
             aid: 0,
             status: Status::default(),
+            failures: 0,
         };
         session.bind().await?;
         Ok(session)
@@ -180,14 +189,14 @@ impl Session {
 
     /// A long poll that ends without events is not an error.
     async fn poll(&mut self) -> Result<(), Error> {
-        match self.poll_once().await {
+        match self.poll_once(Duration::from_secs(6)).await {
             Err(Error::TimedOut) => Ok(()),
             Err(Error::ConnectionExpired) => self.bind().await,
             result => result,
         }
     }
 
-    async fn poll_once(&mut self) -> Result<(), Error> {
+    async fn poll_once(&mut self, wait: Duration) -> Result<(), Error> {
         let mut query = self.query();
         query.retain(|(key, _)| *key != "RID");
         query.extend([
@@ -204,7 +213,7 @@ impl Session {
                 .post(format!("{}/bc/bind", self.base))
                 .query(&query)
                 .header("Content-Length", "0")
-                .timeout(Duration::from_secs(6)),
+                .timeout(wait),
         )
         .await?;
         self.read(&data)
@@ -221,31 +230,119 @@ impl Session {
         Ok(())
     }
 
-    /// Confirmed only once the requested video plays: an ad, buffering or the
-    /// TV's "Who's watching?" screen can come first, so this waits a minute.
-    pub async fn play(&mut self, video: &str, seconds: u32) -> Result<(), Error> {
-        self.status = Status::default();
+    /// Plays the first video, then the others by itself. It may take a while
+    /// to show: an ad or the TV's "Who's watching?" screen can come first.
+    pub async fn play(&mut self, videos: &[String], seconds: u32) -> Result<(), Error> {
+        let first = videos.first().ok_or(Error::InvalidRequest)?;
+        self.status = Status {
+            volume: self.status.volume,
+            ..Status::default()
+        };
         self.command(
             "setPlaylist",
             &[
-                ("videoId", video.into()),
-                ("videoIds", video.into()),
+                ("videoId", first.clone()),
+                ("videoIds", videos.join(",")),
                 ("currentTime", seconds.to_string()),
                 ("currentIndex", "0".into()),
             ],
         )
-        .await?;
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        .await
+    }
+
+    /// Adds a video right after the one playing, or last.
+    pub async fn queue(&mut self, video: &str, next: bool) -> Result<(), Error> {
+        let command = if next { "insertVideo" } else { "addVideo" };
+        self.command(command, &[("videoId", video.into())]).await
+    }
+
+    /// Asks what the TV plays and how loud; [`Self::listen`] hears the answer.
+    pub async fn ask(&mut self) -> Result<(), Error> {
         self.command("getNowPlaying", &[]).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        while tokio::time::Instant::now() < deadline {
-            if self.status.playing(video) {
-                return Ok(());
+        self.ask_volume().await
+    }
+
+    pub async fn ask_volume(&mut self) -> Result<(), Error> {
+        self.command("getVolume", &[]).await
+    }
+
+    /// Ends this device's part in the session. The TV plays on.
+    pub async fn leave(&mut self) -> Result<(), Error> {
+        self.rid += 1;
+        fetch(
+            &self.gate,
+            self.client
+                .post(format!("{}/bc/bind", self.base))
+                .query(&self.query())
+                .form(&[
+                    ("ui", ""),
+                    ("TYPE", "terminate"),
+                    (
+                        "clientDisconnectReason",
+                        "MDX_SESSION_DISCONNECT_REASON_DISCONNECTED_BY_USER",
+                    ),
+                ]),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub(super) fn heard_volume(&mut self, percent: u8) {
+        self.status.volume = Some(f64::from(percent));
+        self.status.news = true;
+    }
+
+    /// Waits until the TV says something new, or `None` once it left. Safe to
+    /// drop at any point: events not acknowledged come again.
+    pub async fn listen(&mut self) -> Option<Playback> {
+        loop {
+            if self.status.gone {
+                return None;
             }
-            tokio::time::sleep(Duration::from_millis(750)).await;
-            self.poll().await?;
+            if let Some(playback) = self.report() {
+                return Some(playback);
+            }
+            if self.failures > 0 {
+                let pause = Duration::from_secs(1 << self.failures.min(5));
+                tokio::time::sleep(pause).await;
+            }
+            let heard = match self.poll_once(LISTEN).await {
+                Err(Error::ConnectionExpired) => match self.bind().await {
+                    // The new channel only tells what changes from now on.
+                    Ok(()) => self.ask().await,
+                    error => error,
+                },
+                result => result,
+            };
+            match heard {
+                Ok(()) | Err(Error::TimedOut) => self.failures = 0,
+                // YouTube asked for a pause; the TV is still there.
+                Err(Error::YouTubePaused) => self.failures = FAILURES - 1,
+                Err(_) => {
+                    self.failures += 1;
+                    if self.failures >= FAILURES {
+                        return None;
+                    }
+                }
+            }
         }
-        Err(Error::Unconfirmed)
+    }
+
+    fn report(&mut self) -> Option<Playback> {
+        if !std::mem::take(&mut self.status.news) {
+            return None;
+        }
+        let moved = std::mem::take(&mut self.status.moved);
+        let status = &self.status;
+        Some(Playback {
+            video: status.video.clone(),
+            playing: matches!(status.state, Some(1 | 1081)),
+            waiting: matches!(status.state, Some(3 | 5)),
+            position: status.seconds.filter(|_| moved),
+            duration: status.duration,
+            volume: status.volume,
+            ad: status.ad,
+        })
     }
 
     /// Always request fresh telemetry; a cached position must never trigger a seek.
@@ -306,6 +403,19 @@ impl Session {
                 .max(0.0);
                 self.command("seekTo", &[("newTime", target.to_string())])
                     .await
+            }
+            Control::SeekTo(seconds) => {
+                self.command("seekTo", &[("newTime", seconds.to_string())])
+                    .await
+            }
+            Control::Volume(percent) => {
+                self.command(
+                    "setVolume",
+                    &[("volume", percent.to_string()), ("muted", "false".into())],
+                )
+                .await?;
+                self.status.volume = Some(f64::from(percent));
+                Ok(())
             }
             Control::VolumeUp | Control::VolumeDown => {
                 // A TV whose sound goes to a receiver may not answer; the last
@@ -370,10 +480,13 @@ impl Session {
                     "c" => self.sid = data.as_str().unwrap_or_default().to_owned(),
                     "S" => self.gsid = data.as_str().unwrap_or_default().to_owned(),
                     "nowPlaying" | "onStateChange" => {
+                        self.status.news = true;
                         if let Some(video) = data["videoId"].as_str() {
                             if self.status.video.as_deref() != Some(video) {
                                 self.status.seconds = None;
                                 self.status.state = None;
+                                self.status.duration = None;
+                                self.status.ad = false;
                             }
                             self.status.video = Some(video.into());
                         }
@@ -382,9 +495,14 @@ impl Session {
                         }
                         if let Some(time) = number(&data["currentTime"]).filter(|v| *v >= 0.0) {
                             self.status.seconds = Some(time);
+                            self.status.moved = true;
+                        }
+                        if let Some(duration) = number(&data["duration"]).filter(|v| *v > 0.0) {
+                            self.status.duration = Some(duration);
                         }
                     }
                     "adPlaying" | "onAdStateChange" => {
+                        self.status.news = true;
                         // Only an explicit end/skip event clears an observed ad.
                         self.status.ad =
                             !matches!(number(&data["adState"]), Some(-1.0 | 0.0 | 1082.0));
@@ -394,8 +512,10 @@ impl Session {
                             number(&data["volume"]).filter(|v| (0.0..=100.0).contains(v))
                         {
                             self.status.volume = Some(volume);
+                            self.status.news = true;
                         }
                     }
+                    "loungeScreenDisconnected" => self.status.gone = true,
                     _ => {}
                 }
             }
@@ -405,7 +525,7 @@ impl Session {
 }
 
 /// Exchanges the code shown under the TV's "Link with TV code" for its screen
-/// and name. Neither is saved; the code itself is used once.
+/// and name. The code itself is used once and not kept.
 pub async fn link(code: &str, gate: &RequestGate) -> Result<(String, String), Error> {
     let code: String = code
         .chars()

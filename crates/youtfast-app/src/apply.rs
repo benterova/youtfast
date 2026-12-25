@@ -24,6 +24,9 @@ impl App {
     /// `Break` skips that epilogue: a search that opens a link or does
     /// nothing, and a Home load held for signing in.
     fn dispatch(&mut self, ctx: &egui::Context, action: Action) -> ControlFlow<()> {
+        if self.cast_steers(ctx, &action) {
+            return ControlFlow::Continue(());
+        }
         match action {
             Action::ToggleCommandPalette => self.toggle_command_palette(),
             Action::CloseCommandPalette => self.close_command_palette(),

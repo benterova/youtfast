@@ -137,6 +137,7 @@ fn playback_confirmation_requires_an_actual_tv_event_not_just_a_successful_post(
         offset: 0,
         aid: 0,
         status: Status::default(),
+        failures: 0,
     };
     session
         .read(b"[[0,[\"c\",\"synthetic\"]],[1,[\"S\",\"synthetic\"]],[2,[\"noop\"]]]")
@@ -189,6 +190,7 @@ fn session_at(server: &Server) -> Session {
         offset: 3,
         aid: 0,
         status: Status::default(),
+        failures: 0,
     }
 }
 
@@ -368,30 +370,101 @@ async fn a_poll_asks_for_the_events_after_the_last_one_seen() {
 }
 
 #[tokio::test]
-async fn play_is_confirmed_only_once_the_tv_reports_the_video_playing() {
+async fn play_sends_the_video_with_the_ones_after_it() {
+    let server = Server::start(vec![reply(200, "")]).await;
+    let mut session = session_at(&server);
+    session.status.volume = Some(40.0);
+    let videos = ["abcdefghijk".to_owned(), "another_one".to_owned()];
+    assert_eq!(session.play(&videos, 30).await, Ok(()));
+    let requests = server.requests();
+    assert_eq!(commands(&requests), ["setPlaylist"]);
+    let field = |name| requests[0].field(name);
+    assert_eq!(field("req0_videoId").as_deref(), Some("abcdefghijk"));
+    assert_eq!(
+        field("req0_videoIds").as_deref(),
+        Some("abcdefghijk,another_one")
+    );
+    assert_eq!(field("req0_currentTime").as_deref(), Some("30"));
+    // What the TV said about the last video is not about this one.
+    assert_eq!(session.status.video, None);
+    assert_eq!(session.status.volume, Some(40.0));
+}
+
+#[tokio::test]
+async fn listening_reports_each_change_once_and_a_position_only_when_told() {
     let server = Server::start(vec![
-        reply(200, ""),
+        reply(200, r#"[[1,["noop"]]]"#),
         reply(
             200,
-            r#"[[1,["nowPlaying",{"videoId":"abcdefghijk","state":"3"}]]]"#,
+            r#"[[2,["nowPlaying",{"videoId":"abcdefghijk","state":"1","currentTime":"12.5","duration":"90"}]]]"#,
         ),
-        reply(
-            200,
-            r#"[[2,["onStateChange",{"videoId":"abcdefghijk","state":"1"}]]]"#,
-        ),
+        reply(200, r#"[[3,["onVolumeChanged",{"volume":"65"}]]]"#),
+        reply(200, r#"[[4,["loungeScreenDisconnected",{}]]]"#),
     ])
     .await;
     let mut session = session_at(&server);
-    assert_eq!(session.play("abcdefghijk", 30).await, Ok(()));
-    let requests = server.requests();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(commands(&requests[..2]), ["setPlaylist", "getNowPlaying"]);
+    let playing = Playback {
+        video: Some("abcdefghijk".into()),
+        playing: true,
+        position: Some(12.5),
+        duration: Some(90.0),
+        ..Playback::default()
+    };
+    assert_eq!(session.listen().await, Some(playing.clone()));
     assert_eq!(
-        requests[0].field("req0_videoId").as_deref(),
-        Some("abcdefghijk")
+        session.listen().await,
+        Some(Playback {
+            position: None,
+            volume: Some(65.0),
+            ..playing
+        })
     );
-    assert_eq!(requests[0].field("req0_currentTime").as_deref(), Some("30"));
-    assert_eq!(requests[2].param("RID"), Some("rpc"));
+    assert_eq!(session.listen().await, None);
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn an_expired_channel_is_bound_again_while_listening_and_asked_for_news() {
+    let server = Server::start(vec![
+        reply(400, ""),
+        reply(200, TOKEN),
+        reply(200, CHANNEL),
+        reply(200, ""),
+        reply(200, r#"[[1,["onVolumeChanged",{"volume":"20"}]]]"#),
+    ])
+    .await;
+    let mut session = session_at(&server);
+    assert_eq!(session.listen().await.unwrap().volume, Some(20.0));
+    assert_eq!(
+        commands(&server.requests())[1..],
+        [
+            "/pairing/get_lounge_token_batch",
+            "/bc/bind",
+            "getNowPlaying",
+            "getVolume"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn seeking_and_volume_go_straight_to_the_value() {
+    let server = Server::start(vec![reply(200, ""), reply(200, "")]).await;
+    let mut session = session_at(&server);
+    assert_eq!(session.control(Control::SeekTo(75)).await, Ok(()));
+    assert_eq!(session.control(Control::Volume(35)).await, Ok(()));
+    let requests = server.requests();
+    assert_eq!(commands(&requests), ["seekTo", "setVolume"]);
+    assert_eq!(requests[0].field("req0_newTime").as_deref(), Some("75"));
+    assert_eq!(requests[1].field("req0_volume").as_deref(), Some("35"));
+}
+
+#[tokio::test]
+async fn leaving_ends_only_this_device_in_the_session() {
+    let server = Server::start(vec![reply(200, "")]).await;
+    assert_eq!(session_at(&server).leave().await, Ok(()));
+    let requests = server.requests();
+    assert_eq!(requests[0].field("TYPE").as_deref(), Some("terminate"));
+    assert_eq!(requests[0].field("req0__sc"), None);
 }
 
 #[tokio::test]

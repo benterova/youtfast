@@ -343,10 +343,17 @@ async fn live_youtube_dial_playback_and_controls() {
         .unwrap()
         .parse()
         .unwrap();
-    let found = discover().await.unwrap();
+    let found = std::sync::Mutex::new(Vec::new());
+    discover(|device| found.lock().unwrap().push(device))
+        .await
+        .unwrap();
     eprintln!(
-        "DIAL discovery includes requested TV: {}",
-        found.iter().any(|device| device.host == host)
+        "Discovery includes requested TV: {}",
+        found
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|device| device.host == host)
     );
     let device = find(host).await.unwrap();
     let Protocol::YouTube { endpoint } = device.protocol else {
@@ -359,7 +366,8 @@ async fn live_youtube_dial_playback_and_controls() {
     )
     .await
     .unwrap();
-    lounge.play("jNQXAC9IVRw", 0).await.unwrap();
+    lounge.play(&["jNQXAC9IVRw".into()], 0).await.unwrap();
+    while !lounge.listen().await.unwrap().playing {}
     eprintln!("Requested video confirmed playing");
     lounge.control(super::super::Control::Pause).await.unwrap();
     eprintln!("Pause sent");
@@ -381,4 +389,27 @@ async fn live_youtube_dial_playback_and_controls() {
     lounge.control(super::super::Control::Play).await.unwrap();
     stop(&endpoint, host).await.unwrap();
     eprintln!("DIAL stop completed");
+}
+
+#[test]
+fn speakers_are_not_listed_as_tvs_but_screens_and_unknown_devices_are() {
+    assert!(shows_video(Some("4101")));
+    assert!(shows_video(None));
+    assert!(shows_video(Some("unreadable")));
+    assert!(!shows_video(Some("2052")));
+}
+
+#[test]
+fn a_description_names_the_tv_without_control_characters() {
+    let named = |name: &str| {
+        friendly_name(
+            format!("<root><device><friendlyName>{name}</friendlyName></device></root>").as_bytes(),
+        )
+    };
+    assert_eq!(
+        named("Living\u{7}room &amp; TV").as_deref(),
+        Some("Livingroom & TV")
+    );
+    assert_eq!(named(""), None);
+    assert_eq!(friendly_name(b"<root><device>"), None);
 }

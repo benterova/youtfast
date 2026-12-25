@@ -171,13 +171,13 @@ HTTP 403 intermitentes. La importación opcional de la sesión del navegador tam
 necesita `python3` con el módulo `yt_dlp`. Consulta los
 [requisitos](user-guide.md#requisitos).
 
-**Transmitir a la TV** admite televisores con YouTube mediante DIAL/Lounge nativos,
-incluidos televisores Samsung compatibles sin Chromecast. La compatibilidad con
-Google Cast usa además un ejecutable [`catt`](https://github.com/skorokithakis/catt)
-instalado por separado en el `PATH`. El botón junto a Solo audio en el reproductor,
-o en la barra superior, abre el selector de TV y el mando a distancia. También se
-puede encontrar una TV por su IP local. Consulta
-[Transmitir a la TV](user-guide.md#transmitir-a-la-tv) para la configuración, los destinos compatibles y los límites.
+**Transmitir a la TV** reproduce vídeos en un Chromecast, una TV con Google Cast
+o una smart TV cuya aplicación de YouTube admita DIAL, como los televisores
+Samsung compatibles, y no necesita ninguna herramienta extra. Otros televisores
+se pueden vincular con el código que muestra su aplicación de YouTube. Mientras
+está conectado, el reproductor de YouTFast y las teclas multimedia manejan la
+TV. Consulta [Transmitir a la TV](user-guide.md#transmitir-a-la-tv) para la
+configuración, los destinos compatibles y los límites.
 
 ## Se busca ayuda
 

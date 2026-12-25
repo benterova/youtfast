@@ -598,7 +598,12 @@ fn buttons(
             PlayerMenu::Closed
         };
     }
-    if captions_offered(state, status) {
+    x -= TARGET + 4.0;
+    let casting = state.cast.session.is_some();
+    if button(ui, pos2(x, top), Icon::Cast, 22.0, "Cast to TV", casting) {
+        actions.push(Action::Cast(youtfast_cast::Action::Open));
+    }
+    if !casting && captions_offered(state, status) {
         x -= TARGET + 4.0;
         let on = status.subtitles.iter().any(|subtitle| subtitle.selected);
         if button(ui, pos2(x, top), Icon::Captions, 22.0, "Captions", on) {
@@ -613,7 +618,7 @@ fn buttons(
     if switched {
         actions.push(Action::SetAutoplay(!autoplay));
     }
-    if !state.playing_local {
+    if !state.playing_local && !casting {
         x -= TARGET + 4.0;
         if button(
             ui,

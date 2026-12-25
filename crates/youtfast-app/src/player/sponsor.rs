@@ -147,9 +147,10 @@ impl State {
         let mut load = Vec::new();
         if on
             && let Some(session) = &self.cast.session
-            && !session.video.live
+            && let Some(video) = &session.video
+            && !video.live
         {
-            load.push(session.video.id.clone());
+            load.push(video.id.clone());
         }
         let mut unmute = false;
         if !on {

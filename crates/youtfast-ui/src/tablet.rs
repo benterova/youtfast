@@ -443,7 +443,7 @@ fn pages(
     }
 }
 
-/// Back, the search field and refresh.
+/// Back, the search field, casting and refresh.
 fn top_bar(ui: &mut Ui, state: &mut State, wide: bool, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
     let palette = state.palette;
@@ -465,7 +465,7 @@ fn top_bar(ui: &mut Ui, state: &mut State, wide: bool, actions: &mut Vec<Action>
                         actions.push(Action::Back);
                     }
                 });
-                let room = bar.right() - ui.next_widget_position().x - TARGET - 16.0;
+                let room = bar.right() - ui.next_widget_position().x - 2.0 * (TARGET + 8.0) - 8.0;
                 let width = if wide { room.min(720.0) } else { room };
                 let gap = ((room - width) / 2.0).max(0.0);
                 ui.add_space(gap);
@@ -499,6 +499,17 @@ fn top_bar(ui: &mut Ui, state: &mut State, wide: bool, actions: &mut Vec<Action>
                 }
                 topbar::suggestions(ui, state, &field, at, actions);
                 ui.add_space(gap);
+                let cast = widgets::icon_button(ui, Icon::Cast, 22.0, &tr(locale, "Cast to TV"));
+                if state.cast.session.is_some() {
+                    ui.painter().circle_filled(
+                        cast.rect.center() + vec2(12.0, -10.0),
+                        4.0,
+                        palette.accent,
+                    );
+                }
+                if cast.clicked() {
+                    actions.push(Action::Cast(youtfast_cast::Action::Open));
+                }
                 if widgets::icon_button(ui, Icon::Refresh, 20.0, &tr(locale, "Refresh")).clicked() {
                     actions.push(Action::Refresh);
                 }

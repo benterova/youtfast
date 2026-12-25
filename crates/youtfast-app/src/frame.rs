@@ -72,8 +72,12 @@ impl eframe::App for App {
                 now_playing::Effect::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
         }
-        self.media
-            .update(&self.state, self.player.as_ref().map(Mpv::status));
+        let status = self
+            .state
+            .cast
+            .status(self.state.watching.as_ref())
+            .or_else(|| self.player.as_ref().map(Mpv::status));
+        self.media.update(&self.state, status);
         // The keyboard cursor restarts at the top of a changed list.
         let key = (self.state.view, navigation::cursor_key(&self.state));
         if key != self.cursor_key {
@@ -118,7 +122,15 @@ impl eframe::App for App {
         self.state.can_go_back = !self.back.is_empty();
         self.state.can_go_forward = !self.forward.is_empty();
         self.state.tablet.under = self.view_under_watch();
-        let status = self.player.as_ref().map(Mpv::status);
+        // The views change the state, which holds the TV's status.
+        let on_tv = self
+            .state
+            .cast
+            .status(self.state.watching.as_ref())
+            .cloned();
+        let status = on_tv
+            .as_ref()
+            .or_else(|| self.player.as_ref().map(Mpv::status));
         (self.views)(
             ui,
             &mut self.state,
@@ -147,14 +159,18 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&glow::Context>) {
-        // Finish cancelling any pending TV helper before the process can exit.
+        // What the TV plays goes on; its position is written below.
         self.cast_worker.take();
         // The position of the video playing, written here and now: the
         // backend may not get to a queued save before the process ends.
-        if let (Some(video), Some(player)) = (&self.state.watching, &self.player)
+        let status = self
+            .state
+            .cast
+            .status(self.state.watching.as_ref())
+            .or_else(|| self.player.as_ref().map(Mpv::status));
+        if let (Some(video), Some(status)) = (&self.state.watching, status)
             && !video.live
         {
-            let status = player.status();
             self.state
                 .library
                 .set_position(&video.id, status.position, status.duration);

@@ -161,11 +161,10 @@ become available, causing intermittent HTTP 403 failures. Optional browser-sessi
 import also needs `python3` with the `yt_dlp` module. See the
 [requirements](docs/user-guide.md#requirements).
 
-**Cast to TV** supports YouTube TVs through native DIAL/Lounge, including
-compatible Samsung TVs without Chromecast. Google Cast support additionally
-uses a separately installed [`catt`](https://github.com/skorokithakis/catt)
-executable on `PATH`. The button beside Audio only in the player, or in the top
-bar, opens the TV picker and remote. A TV can also be found by its local IP. See
+**Cast to TV** plays videos on a Chromecast, a TV with Google Cast, or a smart TV
+whose YouTube app supports DIAL, such as compatible Samsung TVs, and needs no
+extra tool. Other TVs can be linked with the code their YouTube app shows. While
+connected, YouTFast's player and the media keys steer the TV. See
 [TV casting](docs/user-guide.md#cast-to-tv) for setup, supported targets and limits.
 
 ## Help wanted

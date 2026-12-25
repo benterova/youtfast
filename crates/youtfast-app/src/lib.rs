@@ -71,6 +71,8 @@ const RATING_FRESH: i64 = 30 * 60;
 
 pub struct App {
     cast_worker: Option<youtfast_cast::Worker>,
+    /// The TV's volume before it was muted from here.
+    cast_volume: f64,
     local_playback_generation: u64,
     state: State,
     backend: Backend,

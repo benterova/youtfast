@@ -1,22 +1,22 @@
-//! Optional Google Cast adapter. `catt` owns discovery and the YouTube TV
-//! protocol; no account cookies, raw helper output or TV addresses are saved.
-//! A lazy worker serializes commands outside the UI and YouTube session runtime.
+//! Casting to TVs: Google Cast and DIAL open YouTube on the TV, and the Lounge
+//! service plays the videos there. No account cookies or TV addresses are saved.
+//! A lazy worker runs the commands outside the UI and YouTube session runtime,
+//! and between commands listens to what the TV plays.
 
+use std::collections::VecDeque;
 use std::net::IpAddr;
-use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(75);
-/// A send also waits for ads and the TV's account picker before playback.
-const START_DEADLINE: Duration = Duration::from_secs(150);
-const CONFIRM_WAIT: Duration = Duration::from_secs(60);
+/// Opening the TV's YouTube app from standby and joining it.
+const START_DEADLINE: Duration = Duration::from_secs(120);
+/// More commands than fingers can queue while one is on its way.
+const QUEUE: usize = 32;
 
 use youtfast_youtube::backoff::RequestGate;
 
-use catt::{confirmed, control_args, devices, run, start_args, target_args};
-
-mod catt;
+mod castv2;
 mod dial;
 #[cfg(test)]
 mod fake_http;
@@ -48,6 +48,8 @@ pub enum Action {
     Scan,
     FindYouTube(String),
     Link(String),
+    /// Forgets a TV linked with a code.
+    Forget(Device),
     Start(Device),
     Control(Control),
     Disconnect,
@@ -61,12 +63,26 @@ pub enum Control {
     Forward,
     VolumeDown,
     VolumeUp,
+    /// Seconds from the start.
+    SeekTo(u32),
+    /// 0 to 100.
+    Volume(u8),
     Stop,
+}
+
+impl Control {
+    /// A newer one of the same kind makes this one pointless: a dragged
+    /// slider sends many.
+    fn replaced_by(self, newer: Self) -> bool {
+        matches!(
+            (self, newer),
+            (Self::SeekTo(_), Self::SeekTo(_)) | (Self::Volume(_), Self::Volume(_))
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-    MissingHelper,
     Unavailable,
     Failed,
     TimedOut,
@@ -85,7 +101,6 @@ impl Error {
     pub fn message(self) -> &'static str {
         match self {
             Self::YouTubePaused => youtfast_core::privacy::YOUTUBE_RATE_LIMITED,
-            Self::MissingHelper => "Install catt to use Google Cast, then search again.",
             Self::Unavailable => "Could not start the TV connection. Try again.",
             Self::Failed => "The TV command failed. Check the TV and your network, then retry.",
             Self::TimedOut => "The TV did not respond in time. Check the TV before retrying.",
@@ -121,12 +136,20 @@ pub enum Request {
     Link(String),
     Start {
         device: Device,
-        video: String,
+        /// The video to play and the ones after it, which the TV plays by
+        /// itself. Empty joins the TV and leaves what it shows.
+        videos: Vec<String>,
         seconds: u32,
     },
     Control {
         device: Device,
         control: Control,
+    },
+    /// Adds a video to what the TV plays: right after this one, or last.
+    Queue {
+        device: Device,
+        video: String,
+        next: bool,
     },
 }
 
@@ -134,28 +157,47 @@ pub enum Reply {
     /// The segment end skipped to, and seconds until the next segment starts.
     SponsorChecked(Result<Sponsor, Error>),
     Disconnected,
+    /// The TVs at one address, or the one a code links.
     Devices(Result<Vec<Device>, Error>),
-    /// A search's merged list, with whether the Google Cast helper was
-    /// missing: guidance beside the results, never the search's error.
-    Scanned {
-        devices: Result<Vec<Device>, Error>,
-        helper_missing: bool,
-    },
+    /// A search found this TV and goes on.
+    Found(Device),
+    /// A search ended.
+    Scanned(Result<(), Error>),
+    /// The TV took the video; [`Reply::Playback`] says when it plays.
     Started {
         device: Device,
-        video: String,
+        video: Option<String>,
         result: Result<(), Error>,
     },
+    Playback(Playback),
+    /// The TV left: turned off, or its YouTube app closed.
+    Ended,
     Controlled {
         control: Control,
         result: Result<(), Error>,
     },
+    Queued(Result<(), Error>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sponsor {
     pub skipped: Option<f64>,
     pub next_in: Option<f64>,
+}
+
+/// What the TV last said about itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Playback {
+    pub video: Option<String>,
+    pub playing: bool,
+    /// Loading or buffering.
+    pub waiting: bool,
+    /// Only when the TV just said it: an older one is behind by now.
+    pub position: Option<f64>,
+    pub duration: Option<f64>,
+    /// 0 to 100.
+    pub volume: Option<f64>,
+    pub ad: bool,
 }
 
 pub struct Worker {
@@ -167,61 +209,21 @@ pub struct Worker {
 
 impl Worker {
     pub fn start(ctx: egui::Context, gate: RequestGate) -> Result<Self, Error> {
-        Self::start_program(ctx, "catt".into(), true, gate)
-    }
-
-    fn start_program(
-        ctx: egui::Context,
-        program: std::path::PathBuf,
-        native_discovery: bool,
-        gate: RequestGate,
-    ) -> Result<Self, Error> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|_| Error::Unavailable)?;
-        let (commands, mut incoming) = tokio::sync::mpsc::channel(2);
+        let (commands, incoming) = tokio::sync::mpsc::channel(QUEUE);
         let (outgoing, replies) = mpsc::channel();
         let (shutdown, stopping) = tokio::sync::oneshot::channel();
+        let outgoing = Outgoing { ctx, outgoing };
         let thread = std::thread::Builder::new()
             .name("youtfast-cast".into())
             .spawn(move || {
                 runtime.block_on(async move {
                     tokio::select! {
                         _ = stopping => {},
-                        _ = async {
-                            let mut lounge = None;
-                            let mut next = None;
-                            loop {
-                                let request = match next.take() {
-                                    Some(request) => request,
-                                    None => match incoming.recv().await {
-                                        Some(request) => request,
-                                        None => break,
-                                    },
-                                };
-                                let monitoring = matches!(request, Request::CheckSponsor { .. });
-                                let reply = if monitoring {
-                                    tokio::select! {
-                                        biased;
-                                        request = incoming.recv() => {
-                                            let _ = outgoing.send(Reply::SponsorChecked(Ok(Sponsor::default())));
-                                            ctx.request_repaint();
-                                            let Some(request) = request else { break; };
-                                            next = Some(request);
-                                            continue;
-                                        }
-                                        reply = execute_with_session(&program, request, &mut lounge, native_discovery, &gate) => reply,
-                                    }
-                                } else {
-                                    execute_with_session(&program, request, &mut lounge, native_discovery, &gate).await
-                                };
-                                if outgoing.send(reply).is_err() {
-                                    break;
-                                }
-                                ctx.request_repaint();
-                            }
-                        } => {},
+                        _ = work(incoming, outgoing, gate) => {},
                     }
                 });
             })
@@ -250,7 +252,6 @@ impl Drop for Worker {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
         }
-        // Do not let process exit race the runtime's cancellation of a helper.
         // This cancels pending commands; it never stops playback on the TV.
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -258,20 +259,131 @@ impl Drop for Worker {
     }
 }
 
-/// Each operation has one deadline, including send plus confirmation. Dropping
-/// a timed-out/cancelled future kills its helper through `kill_on_drop`.
-#[cfg(test)]
-async fn execute(program: &Path, request: Request) -> Reply {
-    execute_with_session(program, request, &mut None, false, &RequestGate::default()).await
+#[derive(Clone)]
+struct Outgoing {
+    ctx: egui::Context,
+    outgoing: mpsc::Sender<Reply>,
 }
 
-async fn execute_with_session(
-    program: &Path,
-    request: Request,
-    lounge: &mut Option<(Device, lounge::Session)>,
-    native_discovery: bool,
-    gate: &RequestGate,
-) -> Reply {
+impl Outgoing {
+    fn send(&self, reply: Reply) {
+        // Without a receiver the worker is about to be shut down.
+        let _ = self.outgoing.send(reply);
+        self.ctx.request_repaint();
+    }
+}
+
+/// The TV in use.
+type Connected = Option<(Device, lounge::Session)>;
+
+async fn work(
+    mut incoming: tokio::sync::mpsc::Receiver<Request>,
+    outgoing: Outgoing,
+    gate: RequestGate,
+) {
+    let mut connected: Connected = None;
+    // Came in while another request ran.
+    let mut waiting = VecDeque::new();
+    // Stops with the worker, and with the choice of a TV.
+    let mut scan = tokio::task::JoinSet::new();
+    loop {
+        let request = match (waiting.pop_front(), &mut connected) {
+            (Some(request), _) => Some(request),
+            (None, None) => incoming.recv().await,
+            (None, Some((_, session))) => tokio::select! {
+                biased;
+                request = incoming.recv() => request,
+                heard = session.listen() => {
+                    match heard {
+                        Some(playback) => outgoing.send(Reply::Playback(playback)),
+                        None => {
+                            connected = None;
+                            outgoing.send(Reply::Ended);
+                        }
+                    }
+                    continue;
+                }
+            },
+        };
+        let Some(mut request) = request else { break };
+        while let Ok(newer) = incoming.try_recv() {
+            waiting.push_back(newer);
+        }
+        if let Request::Control { control, .. } = &mut request {
+            while let Some(Request::Control { control: newer, .. }) = waiting.front()
+                && control.replaced_by(*newer)
+            {
+                *control = *newer;
+                waiting.pop_front();
+            }
+        }
+        match request {
+            Request::Scan => {
+                scan.shutdown().await;
+                let outgoing = outgoing.clone();
+                scan.spawn(async move {
+                    let found = outgoing.clone();
+                    let result = tokio::time::timeout(
+                        DEADLINE,
+                        dial::discover(move |device| found.send(Reply::Found(device))),
+                    )
+                    .await
+                    .unwrap_or(Err(Error::TimedOut));
+                    outgoing.send(Reply::Scanned(result));
+                });
+            }
+            Request::CheckSponsor { .. } if !waiting.is_empty() => {
+                outgoing.send(Reply::SponsorChecked(Ok(Sponsor::default())));
+            }
+            request => {
+                let starts = matches!(request, Request::Start { .. });
+                let checks = matches!(request, Request::CheckSponsor { .. });
+                if starts && !scan.is_empty() {
+                    scan.shutdown().await;
+                    outgoing.send(Reply::Scanned(Ok(())));
+                }
+                let mut run = std::pin::pin!(execute(request, &mut connected, &gate));
+                // A TV can take minutes to start. Somebody who gives up or
+                // picks another video does not wait for it.
+                let reply = loop {
+                    let gives_way = |newer: &Request| {
+                        checks
+                            || starts
+                                && matches!(newer, Request::Start { .. } | Request::Disconnect)
+                    };
+                    if waiting.iter().any(gives_way) {
+                        break None;
+                    }
+                    tokio::select! {
+                        biased;
+                        newer = incoming.recv() => match newer {
+                            Some(newer) => waiting.push_back(newer),
+                            None => return,
+                        },
+                        reply = &mut run => break Some(reply),
+                    }
+                };
+                match reply {
+                    Some(reply) => outgoing.send(reply),
+                    None if checks => {
+                        outgoing.send(Reply::SponsorChecked(Ok(Sponsor::default())));
+                    }
+                    // What was meant for the start given up is pointless.
+                    None => {
+                        while waiting.front().is_some_and(|request| {
+                            !matches!(request, Request::Start { .. } | Request::Disconnect)
+                        }) {
+                            waiting.pop_front();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Each operation has one deadline.
+async fn execute(request: Request, connected: &mut Connected, gate: &RequestGate) -> Reply {
     match request {
         Request::CheckSponsor {
             enabled,
@@ -279,165 +391,184 @@ async fn execute_with_session(
             video,
             segments,
             categories,
-        } => {
-            let result = tokio::time::timeout(Duration::from_secs(15), async {
-                if !reachable(&device) || start_args(&device, &video, 0).is_err() {
-                    return Err(Error::InvalidRequest);
-                }
-                if !matches!(device.protocol, Protocol::GoogleCast) {
-                    let (_, session) = lounge
-                        .as_mut()
-                        .filter(|(target, _)| target == &device)
-                        .ok_or(Error::ConnectionExpired)?;
-                    return session
-                        .skip_sponsor(&video, &segments, &categories, &enabled)
-                        .await;
-                }
-                let info = run(program, &target_args(&device, &["info", "--json-output"])).await?;
-                let next_in = cast_position(&info, &video)?
-                    .and_then(|position| next_segment_in(position, &segments, &categories));
-                let Some(end) = cast_sponsor_target(&info, &video, &segments, &categories)? else {
-                    return Ok(Sponsor {
-                        skipped: None,
-                        next_in,
-                    });
-                };
-                if !enabled.load(std::sync::atomic::Ordering::Relaxed) {
-                    return Ok(Sponsor::default());
-                }
-                let mut args = target_args(&device, &["seek"]);
-                args.push(end.ceil().to_string());
-                run(program, &args).await?;
-                Ok(Sponsor {
-                    skipped: Some(end),
-                    next_in: next_segment_in(end, &segments, &categories),
-                })
+        } => Reply::SponsorChecked(
+            tokio::time::timeout(Duration::from_secs(15), async {
+                session(connected, &device)?
+                    .skip_sponsor(&video, &segments, &categories, &enabled)
+                    .await
             })
             .await
-            .unwrap_or(Err(Error::TimedOut));
-            Reply::SponsorChecked(result)
-        }
+            .unwrap_or(Err(Error::TimedOut)),
+        ),
         Request::Disconnect => {
-            *lounge = None;
+            if let Some((_, mut session)) = connected.take() {
+                // The TV then stops showing this device as connected. It
+                // plays on either way.
+                let _ = tokio::time::timeout(Duration::from_secs(3), session.leave()).await;
+            }
             Reply::Disconnected
         }
-        Request::Scan => {
-            let merged = tokio::time::timeout(DEADLINE, async {
-                let (cast, native) = tokio::join!(
-                    async {
-                        tokio::time::timeout(Duration::from_secs(20), async {
-                            devices(&run(program, &["scan".into(), "--json-output".into()]).await?)
-                        })
-                        .await
-                        .unwrap_or(Err(Error::TimedOut))
-                    },
-                    async {
-                        if native_discovery {
-                            dial::discover().await
-                        } else {
-                            Ok(Vec::new())
-                        }
-                    },
-                );
-                merge_discovery(cast, native)
-            })
-            .await;
-            // A search that ran out of time never learned whether the
-            // helper exists.
-            let (devices, helper_missing) = merged.unwrap_or((Err(Error::TimedOut), false));
-            Reply::Scanned {
-                devices,
-                helper_missing,
-            }
-        }
-        Request::FindYouTube(host) => {
-            Reply::Devices(dial::find(host).await.map(|device| vec![device]))
-        }
+        Request::Scan => Reply::Scanned(Err(Error::InvalidRequest)),
+        Request::FindYouTube(host) => Reply::Devices(find(host).await.map(|device| vec![device])),
         Request::Link(code) => Reply::Devices(
             tokio::time::timeout(DEADLINE, lounge::link(&code, gate))
                 .await
                 .unwrap_or(Err(Error::TimedOut))
-                .map(|(screen, name)| {
-                    vec![Device {
-                        host: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
-                        name,
-                        protocol: Protocol::Linked { screen },
-                    }]
-                }),
+                .map(|(screen, name)| vec![linked(screen, name)]),
         ),
         Request::Start {
             device,
-            video,
+            videos,
             seconds,
         } => {
-            let result = tokio::time::timeout(START_DEADLINE, async {
-                let args = start_args(&device, &video, seconds)?;
-                if !matches!(device.protocol, Protocol::GoogleCast) {
-                    *lounge = None;
-                    let session = lounge_session(&device, gate).await?;
-                    *lounge = Some((device.clone(), session));
-                    return lounge.as_mut().unwrap().1.play(&video, seconds).await;
-                }
-                run(program, &args).await?;
-                // A successful `catt cast` alone is not evidence of playback.
-                // Confirm the requested video, never an older TV session. Ads
-                // and the TV's account picker can come first.
-                let deadline = tokio::time::Instant::now() + CONFIRM_WAIT;
-                while tokio::time::Instant::now() < deadline {
-                    let info =
-                        run(program, &target_args(&device, &["info", "--json-output"])).await?;
-                    if confirmed(&info, &video)? {
-                        return Ok(());
-                    }
-                    tokio::time::sleep(Duration::from_millis(750)).await;
-                }
-                Err(Error::Unconfirmed)
-            })
+            let result = tokio::time::timeout(
+                START_DEADLINE,
+                start(&device, &videos, seconds, connected, gate),
+            )
             .await
             .unwrap_or(Err(Error::TimedOut));
             Reply::Started {
                 device,
-                video,
+                video: videos.into_iter().next(),
                 result,
             }
         }
         Request::Control { device, control } => {
-            let result = tokio::time::timeout(DEADLINE, async {
-                if !reachable(&device) {
-                    return Err(Error::InvalidRequest);
-                }
-                if !matches!(device.protocol, Protocol::GoogleCast) {
-                    if control == Control::Stop {
-                        // DIAL closes the app; without a stop link, or for a
-                        // linked TV, the Lounge stops the video instead.
-                        if let Protocol::YouTube { endpoint } = &device.protocol
-                            && dial::stop(endpoint, device.host).await.is_ok()
-                        {
-                            *lounge = None;
-                            return Ok(());
-                        }
-                        let (_, session) = lounge
-                            .as_mut()
-                            .filter(|(target, _)| target == &device)
-                            .ok_or(Error::ConnectionExpired)?;
-                        session.control(Control::Stop).await?;
-                        *lounge = None;
-                        return Ok(());
-                    }
-                    let (_, session) = lounge
-                        .as_mut()
-                        .filter(|(target, _)| target == &device)
-                        .ok_or(Error::ConnectionExpired)?;
-                    return session.control(control).await;
-                }
-                run(program, &control_args(&device, control)).await?;
-                Ok(())
-            })
-            .await
-            .unwrap_or(Err(Error::TimedOut));
+            let result = tokio::time::timeout(DEADLINE, steer(&device, control, connected))
+                .await
+                .unwrap_or(Err(Error::TimedOut));
             Reply::Controlled { control, result }
         }
+        Request::Queue {
+            device,
+            video,
+            next,
+        } => Reply::Queued(
+            tokio::time::timeout(DEADLINE, async {
+                if !video_id(&video) {
+                    return Err(Error::InvalidRequest);
+                }
+                session(connected, &device)?.queue(&video, next).await
+            })
+            .await
+            .unwrap_or(Err(Error::TimedOut)),
+        ),
     }
+}
+
+async fn start(
+    device: &Device,
+    videos: &[String],
+    seconds: u32,
+    connected: &mut Connected,
+    gate: &RequestGate,
+) -> Result<(), Error> {
+    if !reachable(device) || !videos.iter().all(|video| video_id(video)) {
+        return Err(Error::InvalidRequest);
+    }
+    // The next video on the TV in use needs no new connection.
+    if let Ok(session) = session(connected, device)
+        && !videos.is_empty()
+    {
+        match session.play(videos, seconds).await {
+            Ok(()) => return Ok(()),
+            Err(Error::YouTubePaused) => return Err(Error::YouTubePaused),
+            Err(_) => {}
+        }
+    }
+    *connected = None;
+    let session = lounge_session(device, gate).await?;
+    let (_, session) = connected.insert((device.clone(), session));
+    if videos.is_empty() {
+        session.ask().await
+    } else {
+        session.play(videos, seconds).await?;
+        // For the volume slider, which can wait.
+        let _ = session.ask_volume().await;
+        Ok(())
+    }
+}
+
+async fn steer(device: &Device, control: Control, connected: &mut Connected) -> Result<(), Error> {
+    if !reachable(device) {
+        return Err(Error::InvalidRequest);
+    }
+    let session = session(connected, device)?;
+    let google_cast = device.protocol == Protocol::GoogleCast;
+    match control {
+        Control::Stop => {
+            let closed = match &device.protocol {
+                Protocol::GoogleCast => castv2::close_youtube(device.host).await,
+                Protocol::YouTube { endpoint } => dial::stop(endpoint, device.host).await,
+                Protocol::Linked { .. } => Err(Error::Unsupported),
+            };
+            // A TV that does not close the app stops the video instead.
+            if closed.is_err() {
+                session.control(Control::Stop).await?;
+            }
+            *connected = None;
+            Ok(())
+        }
+        // The volume of the Cast device itself, as its own remote changes.
+        Control::Volume(_) | Control::VolumeUp | Control::VolumeDown if google_cast => {
+            let change = match control {
+                Control::Volume(percent) => castv2::Volume::To(percent),
+                Control::VolumeUp => castv2::Volume::By(10),
+                _ => castv2::Volume::By(-10),
+            };
+            match castv2::set_volume(device.host, change).await {
+                Ok(percent) => {
+                    session.heard_volume(percent);
+                    Ok(())
+                }
+                Err(_) => session.control(control).await,
+            }
+        }
+        control => session.control(control).await,
+    }
+}
+
+fn session<'a>(
+    connected: &'a mut Connected,
+    device: &Device,
+) -> Result<&'a mut lounge::Session, Error> {
+    connected
+        .as_mut()
+        .filter(|(target, _)| target == device)
+        .map(|(_, session)| session)
+        .ok_or(Error::ConnectionExpired)
+}
+
+/// A TV known by the screen its code gave.
+pub fn linked(screen: String, name: String) -> Device {
+    Device {
+        host: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+        name,
+        protocol: Protocol::Linked { screen },
+    }
+}
+
+/// The TV at an address somebody typed.
+async fn find(host: IpAddr) -> Result<Device, Error> {
+    if !local_address(host) {
+        return Err(Error::InvalidRequest);
+    }
+    let (cast, dial) = tokio::join!(castv2::answers(host), dial::find(host));
+    if cast {
+        return Ok(Device {
+            host,
+            name: "Google Cast".into(),
+            protocol: Protocol::GoogleCast,
+        });
+    }
+    dial
+}
+
+fn video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
 /// Joins a YouTube app already on screen, so the TV keeps what it shows;
@@ -447,27 +578,25 @@ async fn lounge_session(device: &Device, gate: &RequestGate) -> Result<lounge::S
         Protocol::Linked { screen } => {
             return lounge::Session::connect(screen, gate).await;
         }
-        Protocol::YouTube { endpoint } => endpoint,
-        Protocol::GoogleCast => return Err(Error::InvalidRequest),
+        Protocol::YouTube { endpoint } => endpoint.clone(),
+        Protocol::GoogleCast => match castv2::open_youtube(device.host).await {
+            Ok(screen) => return lounge::Session::connect(&screen, gate).await,
+            // Many Cast TVs answer DIAL too.
+            Err(error) => match dial::find(device.host).await.map(|found| found.protocol) {
+                Ok(Protocol::YouTube { endpoint }) => endpoint,
+                _ => return Err(error),
+            },
+        },
     };
-    if let Some(screen) = dial::running_screen(endpoint, device.host).await? {
+    if let Some(screen) = dial::running_screen(&endpoint, device.host).await? {
         match lounge::Session::connect(&screen, gate).await {
             Ok(session) => return Ok(session),
             Err(Error::YouTubePaused) => return Err(Error::YouTubePaused),
             Err(_) => (),
         }
     }
-    let screen = dial::launch(endpoint, device.host).await?;
+    let screen = dial::launch(&endpoint, device.host).await?;
     lounge::Session::connect(&screen, gate).await
-}
-
-/// The playing position of the requested video, if the TV reports one.
-fn cast_position(json: &[u8], video: &str) -> Result<Option<f64>, Error> {
-    let info: serde_json::Value =
-        serde_json::from_slice(json).map_err(|_| Error::InvalidResponse)?;
-    Ok(confirmed(json, video)?
-        .then(|| info["current_time"].as_f64())
-        .flatten())
 }
 
 /// Whether a segment should be auto-skipped on Cast: configured as `AutoSkip`
@@ -500,29 +629,6 @@ pub(crate) fn next_segment_in(
         .min_by(f64::total_cmp)
 }
 
-/// Fail closed on another video, live streams, pause or missing seek telemetry.
-/// catt does not expose a reliable separate advertisement flag.
-fn cast_sponsor_target(
-    json: &[u8],
-    video: &str,
-    segments: &[youtfast_core::model::Segment],
-    categories: &youtfast_core::model::SponsorCategories,
-) -> Result<Option<f64>, Error> {
-    let info: serde_json::Value =
-        serde_json::from_slice(json).map_err(|_| Error::InvalidResponse)?;
-    if !confirmed(json, video)?
-        || info["stream_type"] != "BUFFERED"
-        || info["supported_media_commands"]
-            .as_u64()
-            .is_none_or(|commands| commands & 2 == 0)
-    {
-        return Ok(None);
-    }
-    Ok(info["current_time"]
-        .as_f64()
-        .and_then(|position| sponsor_target(position, segments, categories)))
-}
-
 pub(crate) fn sponsor_target(
     position: f64,
     segments: &[youtfast_core::model::Segment],
@@ -546,61 +652,30 @@ pub(crate) fn sponsor_target(
         .max_by(f64::total_cmp)
 }
 
-/// Keep both routes when a TV advertises DIAL and Cast: either service can
-/// fail independently, and the user must be able to try the other one.
-/// A missing Google Cast helper is never the search's error: it explains
-/// the missing Cast devices as guidance beside the list, and a native
-/// discovery failure stays visible instead of being blamed on the helper.
-/// Returns the merged list and whether the helper was missing.
-fn merge_discovery(
-    cast: Result<Vec<Device>, Error>,
-    native: Result<Vec<Device>, Error>,
-) -> (Result<Vec<Device>, Error>, bool) {
-    let cast_error = cast.as_ref().err().copied();
-    let native_error = native.as_ref().err().copied();
-    let helper_missing = cast_error == Some(Error::MissingHelper);
-    let mut found = native.unwrap_or_default();
-    for device in cast.unwrap_or_default() {
-        if !found
-            .iter()
-            .any(|known| known.host == device.host && known.protocol == device.protocol)
-        {
-            found.push(device);
-        }
-    }
-    let shared_hosts: Vec<_> = found
-        .iter()
-        .filter(|device| {
-            found
-                .iter()
-                .any(|other| other.host == device.host && other.protocol != device.protocol)
-        })
-        .map(|device| device.host)
-        .collect();
-    for device in &mut found {
-        if shared_hosts.contains(&device.host) {
-            device.name.push_str(match device.protocol {
-                Protocol::GoogleCast => " (Google Cast)",
-                Protocol::YouTube { .. } => " (YouTube TV)",
-                Protocol::Linked { .. } => " (TV code)",
-            });
-        }
-    }
-    found.sort_by(|a, b| a.name.cmp(&b.name).then(a.host.cmp(&b.host)));
-    let error = if found.is_empty() {
-        if helper_missing {
-            native_error
+/// Adds a TV to the list, one row for each: a TV that answers both Google Cast
+/// and DIAL is one TV, and Google Cast is the better way to it.
+pub fn add_device(devices: &mut Vec<Device>, device: Device) {
+    let linked = matches!(device.protocol, Protocol::Linked { .. });
+    let known = devices.iter().position(|known| {
+        if linked {
+            known.protocol == device.protocol
         } else {
-            cast_error.or(native_error)
+            known.host == device.host && !matches!(known.protocol, Protocol::Linked { .. })
         }
-    } else {
-        None
-    };
-    let devices = match error {
-        Some(error) => Err(error),
-        None => Ok(found),
-    };
-    (devices, helper_missing)
+    });
+    match known {
+        Some(index) => {
+            if linked
+                || device.protocol == Protocol::GoogleCast
+                || devices[index].protocol != Protocol::GoogleCast
+            {
+                devices[index] = device;
+            }
+        }
+        None if devices.len() < 128 => devices.push(device),
+        None => return,
+    }
+    devices.sort_by(|a, b| a.name.cmp(&b.name).then(a.host.cmp(&b.host)));
 }
 
 /// Linked TVs are reached through YouTube; every other target must be local.

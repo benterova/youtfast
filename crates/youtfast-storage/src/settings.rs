@@ -192,6 +192,17 @@ pub struct Settings {
     /// Hide watched videos on Home and Subscriptions.
     #[serde(default)]
     pub hide_watched: bool,
+    /// The TVs linked with a code, so that a code is typed once. They stay on
+    /// this device: whoever has a screen's id can play videos on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_tvs: Vec<LinkedTv>,
+}
+
+/// A TV linked with the code its YouTube app shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedTv {
+    pub screen: String,
+    pub name: String,
 }
 
 impl Default for Settings {
@@ -234,6 +245,7 @@ impl Default for Settings {
             last_updated_version: None,
             last_updated_changelog: None,
             hide_watched: false,
+            linked_tvs: Vec::new(),
         }
     }
 }

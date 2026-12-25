@@ -119,6 +119,7 @@ impl App {
             direct_fallback: None,
             pending_local_playback: None,
             playback_deferred: false,
+            cast_volume: 50.0,
             bot_checked_videos: HashSet::new(),
             playback_report: history_sync::PlaybackReport::default(),
             playback_tick: Instant::now(),

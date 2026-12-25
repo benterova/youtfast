@@ -17,6 +17,9 @@ impl App {
     /// Retry the same video without making a second history entry or
     /// replacing its queue/source list.
     pub(crate) fn retry_playback(&mut self) {
+        if self.casting() {
+            return;
+        }
         self.local_playback_generation += 1;
         let Some(video) = &self.state.watching else {
             return;
@@ -176,6 +179,14 @@ impl App {
     }
 
     pub(super) fn apply_seek(&mut self, seconds: f64) {
+        let ctx = self.backend.context().clone();
+        let seek = crate::Action::SeekTo {
+            seconds,
+            exact: true,
+        };
+        if self.cast_steers(&ctx, &seek) {
+            return;
+        }
         if self
             .player
             .as_ref()
@@ -308,6 +319,7 @@ impl App {
 
     pub(crate) fn enqueue(&mut self, video: Video, next: bool) {
         self.state.queue.retain(|queued| queued.id != video.id);
+        let id = video.id.clone();
         if next {
             self.state.queue.insert(0, video);
             self.state.notice = Some("Playing next".to_owned());
@@ -315,6 +327,7 @@ impl App {
             self.state.queue.push(video);
             self.state.notice = Some("Added to queue".to_owned());
         }
+        self.cast_enqueued(id, next);
         self.state.refresh_autoplay();
     }
 
@@ -349,7 +362,7 @@ impl App {
 
     /// The skip button: past the segment playing.
     pub(crate) fn skip_segment(&mut self) {
-        let Some(position) = self.player.as_ref().map(|player| player.status().position) else {
+        let Some(position) = self.shown_status().map(|status| status.position) else {
             return;
         };
         if let Some((end, unmute)) = self.state.skip_segment_at(position) {
@@ -430,11 +443,9 @@ impl App {
                 d.get_temp::<bool>(egui::Id::new("synthetic-images"))
                     .unwrap_or(false)
             });
-        self.state.pip_bridge.sync(
-            &self.state,
-            self.player.as_ref().map(Mpv::status),
-            demo_synthetic,
-        )
+        self.state
+            .pip_bridge
+            .sync(&self.state, self.shown_status(), demo_synthetic)
     }
 
     /// Each frame: the countdown to the next video, SponsorBlock's skips,

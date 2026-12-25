@@ -14,10 +14,25 @@ are the distribution record.
   screen, and goes on at the speed of the finger. Pages, menus, sheets, player
   controls and thumbnails enter and leave smoothly, and lists close the gap of a
   removed video.
+- Cast to a Chromecast or a TV with Google Cast without installing anything. While
+  connected, the player's own controls, the mini player and the media keys steer
+  the TV, videos you open play there, and the TV goes on with the queue and
+  autoplay by itself. Afterwards the video can go on here from the TV's position.
+- Cast from the tablet interface: the button is in the top bar and the player.
+- TVs linked with a code stay in the list until you forget them.
 
 ### Fixed
 
 - Videos published by several channels together show their channel again.
+
+### Changed
+
+- TVs appear in the picker as they answer, once each, and the search starts when
+  the picker opens.
+
+### Removed
+
+- The `catt` helper is no longer used.
 
 ## [0.14.0] - 2026-12-17
 

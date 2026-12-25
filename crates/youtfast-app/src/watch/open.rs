@@ -66,12 +66,16 @@ impl App {
     }
 
     pub(crate) fn open_video(&mut self, mut video: Video, allow_probe: bool, origin: OpenOrigin) {
-        let local_file = (!video.live)
+        // The TV plays it: nothing is loaded here, and what was, stops.
+        let casting = self.casting();
+        let local_file = (!video.live && !casting)
             .then(|| self.state.local_download_file(&video.id))
             .flatten();
-        let warm_hit =
-            !video.live && self.player.is_some() && self.warm_pool.contains_warm(&video.id);
-        let admission = if warm_hit || local_file.is_some() {
+        let warm_hit = !video.live
+            && !casting
+            && self.player.is_some()
+            && self.warm_pool.contains_warm(&video.id);
+        let admission = if warm_hit || local_file.is_some() || casting {
             None
         } else {
             self.player
@@ -348,7 +352,15 @@ impl App {
             if let Err(error) = player.set_speed(initial_speed) {
                 log::warn!("mpv: {error}");
             }
-            if promoted_warm {
+            if casting {
+                if let Err(error) = player.stop() {
+                    log::warn!("mpv: {error}");
+                }
+                self.playback_request = None;
+                self.playback_deferred = true;
+                self.state.playing_local = false;
+                self.state.player_error = None;
+            } else if promoted_warm {
                 self.playback_request = None;
                 self.state.player_error = None;
                 self.active_streams = cached_streams;
@@ -435,6 +447,9 @@ impl App {
         }
         let id = video.id.clone();
         self.state.watching = Some(video);
+        if casting {
+            self.cast_opened(start.unwrap_or(0.0));
+        }
         self.state.save_targets = Fetch::Idle;
         self.state.share_at_time = false;
         self.state.extras = Fetch::Idle;

@@ -169,14 +169,13 @@ intermitentes. A importação opcional da sessão do navegador também precisa d
 `python3` com o módulo `yt_dlp`. Veja os
 [requisitos](user-guide.md#requisitos).
 
-**Transmitir para TV** suporta TVs com YouTube por DIAL/Lounge nativos,
-incluindo TVs Samsung compatíveis sem Chromecast. O suporte a Google Cast usa,
-além disso, um executável [`catt`](https://github.com/skorokithakis/catt)
-instalado à parte no `PATH`. O botão ao lado de Apenas áudio no player, ou na
-barra superior, abre o seletor de TVs e o controle remoto. Uma TV também pode ser
-encontrada pelo seu IP local. Veja
-[Transmitir para TV](user-guide.md#transmitir-para-tv) para configuração, alvos
-suportados e limites.
+**Transmitir para TV** reproduz vídeos em um Chromecast, uma TV com Google Cast
+ou uma smart TV cujo app do YouTube tenha suporte a DIAL, como TVs Samsung
+compatíveis, e não precisa de ferramenta extra. Outras TVs podem ser vinculadas
+com o código que o app do YouTube delas mostra. Enquanto conectado, o player do
+YouTFast e as teclas de mídia comandam a TV. Veja [Transmitir para
+TV](user-guide.md#transmitir-para-tv) para configuração, alvos suportados e
+limites.
 
 ## Precisamos de ajuda
 

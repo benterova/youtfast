@@ -1628,23 +1628,11 @@ msgstr "La instalación automática no es compatible con este formato de paquete
 msgid "Cast to TV"
 msgstr "Transmitir a la TV"
 
-msgid "Google Cast devices on your local network."
-msgstr "Dispositivos Google Cast en tu red local."
-
-msgid "Install catt"
-msgstr "Instalar catt"
-
 msgid "Searching for TVs…"
 msgstr "Buscando televisores…"
 
 msgid "Waiting for the TV…"
 msgstr "Esperando a la TV…"
-
-msgid "Playback confirmed on TV."
-msgstr "Reproducción confirmada en la TV."
-
-msgid "Video requested; playback is not confirmed."
-msgstr "Vídeo solicitado; reproducción sin confirmar."
 
 msgid "−10 s on TV"
 msgstr "−10 s en la TV"
@@ -1658,11 +1646,8 @@ msgstr "Volumen de TV −"
 msgid "TV volume +"
 msgstr "Volumen de TV +"
 
-msgid "Command sent to TV."
-msgstr "Comando enviado a la TV."
-
-msgid "Use these controls for the TV. Player controls and media keys control this computer."
-msgstr "Usa estos controles para la TV. El reproductor y las teclas multimedia controlan este equipo."
+msgid "The player's controls and the media keys steer the TV too."
+msgstr "Los controles del reproductor y las teclas multimedia también manejan la TV."
 
 msgid "Stop on TV"
 msgstr "Detener en la TV"
@@ -1673,23 +1658,17 @@ msgstr "Desconectar y mantener en la TV"
 msgid "Send the current video:"
 msgstr "Enviar el vídeo actual:"
 
-msgid "Open a video to send it to a TV."
-msgstr "Abre un vídeo para enviarlo a la TV."
+msgid "Choose a TV. The videos you open then play there."
+msgstr "Elige una TV. Los videos que abras se reproducirán allí."
 
-msgid "No devices found. Turn on Google Cast and check that both devices are on the same network."
-msgstr "No se encontraron dispositivos. Activa Google Cast y comprueba que ambos estén en la misma red."
+msgid "Open a video to play it there."
+msgstr "Abre un video para reproducirlo allí."
 
 msgid "Search for TVs"
 msgstr "Buscar televisores"
 
-msgid "The TV uses its YouTube app and account. Local playback pauses only after confirmation."
-msgstr "La TV usa su aplicación y cuenta de YouTube. La reproducción local solo se pausa tras la confirmación."
-
-msgid "Install catt to use Google Cast, then search again."
-msgstr "Instala catt para usar Google Cast y vuelve a buscar."
-
-msgid "Google Cast is optional: without the catt tool, only TVs with the YouTube app are found."
-msgstr "Google Cast es opcional: sin la herramienta catt, solo se encuentran las TVs con la aplicación de YouTube."
+msgid "The TV uses its YouTube app and account."
+msgstr "La TV usa su aplicación de YouTube y su cuenta."
 
 msgid "Could not start the TV connection. Try again."
 msgstr "No se pudo iniciar la conexión con la TV. Inténtalo de nuevo."
@@ -1700,9 +1679,6 @@ msgstr "El comando para la TV falló. Comprueba la TV y la red e inténtalo de n
 msgid "The TV did not respond in time. Check the TV before retrying."
 msgstr "La TV no respondió a tiempo. Compruébala antes de reintentar."
 
-msgid "Could not read the TV response. Update catt and retry."
-msgstr "No se pudo leer la respuesta de la TV. Actualiza catt y reintenta."
-
 msgid "Playback on TV was not confirmed. Check the TV before retrying."
 msgstr "No se confirmó la reproducción en la TV. Compruébala antes de reintentar."
 
@@ -1712,14 +1688,14 @@ msgstr "No se puede transmitir este vídeo o usar este dispositivo."
 msgid "The TV is playing, but local playback could not be paused."
 msgstr "La TV está reproduciendo, pero no se pudo pausar la reproducción local."
 
-msgid "Google Cast and YouTube TVs on your network."
-msgstr "TV con Google Cast o YouTube en tu red."
+msgid "No TVs found. Turn the TV on, check that it is on the same network, or link it with a code below."
+msgstr "No se encontraron televisores. Enciende la TV, comprueba que esté en la misma red o vincúlala abajo con un código."
 
-msgid "No TVs found. Open YouTube on your TV, check the network, or enter its IP address below."
-msgstr "No se encontraron TV. Abre YouTube en la TV, comprueba la red o introduce su IP."
+msgid "Find a TV by IP address"
+msgstr "Buscar una TV por dirección IP"
 
-msgid "Find a YouTube TV by IP address"
-msgstr "Buscar una TV con YouTube por IP"
+msgid "Forget this TV"
+msgstr "Olvidar esta TV"
 
 msgid "Find TV"
 msgstr "Buscar TV"
@@ -1748,8 +1724,11 @@ msgstr "Si la TV muestra un anuncio o pregunta quién está viendo, responde en 
 msgid "Link a TV with a code"
 msgstr "Vincular una TV con un código"
 
-msgid "On the TV, open YouTube, then Settings, then Link with TV code."
-msgstr "En la TV, abre YouTube, luego Configuración y Vincular con código de TV."
+msgid "On the TV, open YouTube, then Settings, then Link with TV code. A linked TV stays in the list."
+msgstr "En la TV, abre YouTube, luego Configuración y Vincular con código de TV. Una TV vinculada permanece en la lista."
+
+msgid "Playing on {tv}"
+msgstr "Reproduciendo en {tv}"
 
 msgid "Link TV"
 msgstr "Vincular TV"

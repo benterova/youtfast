@@ -1,13 +1,18 @@
-//! Native TV picker and remote. These controls explicitly target the TV;
-//! libmpv's controls and media keys continue to target this computer.
+//! Choosing a TV, and its remote. Once connected the player's own controls and
+//! the media keys steer the TV as well.
 
 use crate::widgets;
 use egui::RichText;
 use youtfast_app::Action;
 use youtfast_app::State;
+use youtfast_appearance::icons::Icon;
 use youtfast_appearance::theme;
-use youtfast_cast::{Action as CastAction, Control};
+use youtfast_appearance::theme::Palette;
+use youtfast_cast::{Action as CastAction, Control, Device, Protocol};
 use youtfast_i18n::{gettext as tr, message};
+
+/// The digits of a TV code.
+const CODE: usize = 12;
 
 pub fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Action>) {
     let mut open = state.cast.open
@@ -22,15 +27,27 @@ pub fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Action>) {
     // language instead; short viewports clamp the window and scroll.
     const PICKER_HEIGHT: f32 = 620.0;
     let height = (ctx.content_rect().height() - 100.0).max(120.0);
+    let connected = state.cast.session.is_some();
+    let floor = if connected {
+        // Its buttons are taller for a finger.
+        crate::tablet::target(ctx, 28.0) * 4.0 + 220.0
+    } else {
+        PICKER_HEIGHT
+    };
     egui::Window::new(tr(locale, "Cast to TV"))
-        .id(egui::Id::new("cast-to-tv"))
+        // The remote is much smaller than the picker.
+        .id(egui::Id::new(if connected {
+            "cast-remote"
+        } else {
+            "cast-to-tv"
+        }))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .default_width(width)
         .max_width(width)
-        .default_height(PICKER_HEIGHT)
-        .min_height(PICKER_HEIGHT)
+        .default_height(floor)
+        .min_height(floor)
         .max_height(height)
         .default_pos(ctx.content_rect().center() - egui::vec2(width / 2.0, 150.0))
         .show(ctx, |ui| {
@@ -38,335 +55,421 @@ pub fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Action>) {
                 .max_height(height)
                 .show(ui, |ui| body(ui, state, actions));
         });
-    state.cast.open = open;
+    // A button in it may have closed it.
+    state.cast.open &= open;
+}
+
+fn note(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .font(theme::regular(12.5))
+            .color(palette.secondary),
+    );
 }
 
 fn body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
+    let palette = state.palette;
+    let locale = state.settings.language;
+    ui.set_max_width((ui.ctx().content_rect().width() - 72.0).clamp(216.0, 396.0));
+    if let Some(error) = state.cast.error {
+        ui.colored_label(palette.accent, message(locale, error.message()));
+        ui.add_space(8.0);
+    }
+    if state.cast.session.is_some() {
+        remote(ui, state, actions);
+    } else {
+        picker(ui, state, actions);
+    }
+}
+
+fn waiting(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(
+            RichText::new(text)
+                .font(theme::medium(13.5))
+                .color(palette.text),
+        );
+    });
+}
+
+fn picker(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
     let palette = state.palette;
     let raised = widgets::on_card(&palette);
     let cast = &mut state.cast;
-    ui.set_max_width((ui.ctx().content_rect().width() - 72.0).clamp(216.0, 396.0));
-    ui.label(
-        RichText::new(tr(locale, "Google Cast and YouTube TVs on your network."))
-            .font(theme::regular(13.0))
-            .color(palette.secondary),
-    );
-    ui.add_space(10.0);
-    if let Some(error) = cast.error {
-        ui.colored_label(palette.accent, message(locale, error.message()));
-        if error == youtfast_cast::Error::MissingHelper {
-            ui.hyperlink_to(
-                tr(locale, "Install catt"),
-                "https://github.com/skorokithakis/catt#installation",
-            );
-        }
-        ui.add_space(8.0);
-    }
-    // Guidance, not an error: the search itself still worked, and the
-    // IP-address and TV-code routes below need no helper.
-    if cast.helper_missing {
-        ui.label(
-            RichText::new(tr(
+    if cast.starting() {
+        waiting(ui, &palette, &tr(locale, "Waiting for the TV…"));
+        ui.add_space(4.0);
+        note(
+            ui,
+            &palette,
+            &tr(
                 locale,
-                "Google Cast is optional: without the catt tool, only TVs with the YouTube app are found.",
-            ))
-            .font(theme::regular(12.5))
-            .color(palette.secondary),
-        );
-        ui.hyperlink_to(
-            tr(locale, "Install catt"),
-            "https://github.com/skorokithakis/catt#installation",
+                "If the TV shows an ad or asks who is watching, answer on the TV. This can take up to a minute.",
+            ),
         );
         ui.add_space(8.0);
+        if widgets::button(
+            ui,
+            &palette,
+            &tr(locale, "Cancel"),
+            widgets::ButtonStyle::Normal,
+        )
+        .clicked()
+        {
+            actions.push(Action::Cast(CastAction::Disconnect));
+        }
+        return;
     }
-    if cast.busy() {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(
-                RichText::new(tr(
-                    locale,
-                    if cast.scanning() {
-                        "Searching for TVs…"
-                    } else {
-                        "Waiting for the TV…"
-                    },
-                ))
-                .font(theme::medium(13.5))
-                .color(palette.text),
-            );
-        });
-        if cast.starting() {
-            ui.label(
-                RichText::new(tr(
-                    locale,
-                    "If the TV shows an ad or asks who is watching, answer on the TV. This can take up to a minute.",
-                ))
-                .font(theme::regular(12.5))
-                .color(palette.secondary),
+    match &state.watching {
+        Some(video) => {
+            note(ui, &palette, &tr(locale, "Send the current video:"));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&video.title)
+                        .font(theme::semibold(14.0))
+                        .color(palette.text),
+                )
+                .truncate(),
             );
         }
-        ui.add_space(8.0);
+        None => note(
+            ui,
+            &palette,
+            &tr(locale, "Choose a TV. The videos you open then play there."),
+        ),
     }
+    ui.add_space(8.0);
     ui.add_enabled_ui(!cast.busy(), |ui| {
-        if let Some(session) = &cast.session {
-            widgets::card(ui, &palette, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(&session.device.name)
-                            .font(theme::semibold(14.5))
-                            .color(palette.text),
-                    );
-                    widgets::status_pill(
-                        ui,
-                        tr(
-                            locale,
-                            if session.confirmed {
-                                "Playback confirmed on TV."
-                            } else {
-                                "Video requested; playback is not confirmed."
-                            },
-                        )
-                        .as_ref(),
-                        if session.confirmed {
-                            palette.green
-                        } else {
-                            palette.warning
-                        },
-                    );
-                });
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&session.video.title)
-                            .font(theme::regular(12.5))
-                            .color(palette.secondary),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(&session.video.title);
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
-                    for (label, control) in [
-                        ("Play", Control::Play),
-                        ("Pause", Control::Pause),
-                        ("−10 s on TV", Control::Rewind),
-                        ("+10 s on TV", Control::Forward),
-                        ("TV volume −", Control::VolumeDown),
-                        ("TV volume +", Control::VolumeUp),
-                    ] {
-                        let btn = egui::Button::new(
-                            RichText::new(tr(locale, label).as_ref())
-                                .font(theme::medium(13.0))
-                                .color(palette.text),
-                        )
-                        .fill(raised.surface)
-                        .corner_radius(egui::CornerRadius::same(13))
-                        .min_size(egui::vec2(0.0, 26.0));
-                        if ui.add(btn).clicked() {
-                            actions.push(Action::Cast(CastAction::Control(control)));
-                        }
-                    }
-                });
-                if cast.command_sent {
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(tr(locale, "Command sent to TV."))
-                            .font(theme::regular(12.5))
-                            .color(palette.green),
-                    );
-                }
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                    let stop = egui::Button::new(
-                        RichText::new(tr(locale, "Stop on TV").as_ref())
-                            .font(theme::semibold(13.0))
-                            .color(palette.window),
-                    )
-                    .fill(palette.text)
-                    .corner_radius(egui::CornerRadius::same(14))
-                    .min_size(egui::vec2(0.0, 28.0));
-                    if ui.add(stop).clicked() {
-                        actions.push(Action::Cast(CastAction::Control(Control::Stop)));
-                    }
-                    let disconnect = egui::Button::new(
-                        RichText::new(tr(locale, "Disconnect; keep TV playing").as_ref())
-                            .font(theme::medium(13.0))
-                            .color(palette.text),
-                    )
-                    .fill(raised.surface)
-                    .corner_radius(egui::CornerRadius::same(14))
-                    .min_size(egui::vec2(0.0, 28.0));
-                    if ui.add(disconnect).clicked() {
-                        actions.push(Action::Cast(CastAction::Disconnect));
-                    }
-                });
-            });
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(tr(
-                    locale,
-                    "Use these controls for the TV. Player controls and media keys control this computer.",
-                ))
-                .font(theme::regular(12.5))
-                .color(palette.secondary),
-            );
-        } else {
-            widgets::card(ui, &palette, |ui| {
-                if let Some(video) = &state.watching {
-                    ui.label(
-                        RichText::new(tr(locale, "Send the current video:"))
-                            .font(theme::regular(12.5))
-                            .color(palette.secondary),
-                    );
-                    ui.label(
-                        RichText::new(&video.title)
-                            .font(theme::semibold(14.0))
-                            .color(palette.text),
-                    );
-                } else {
-                    ui.label(
-                        RichText::new(tr(locale, "Open a video to send it to a TV."))
-                            .font(theme::regular(13.0))
-                            .color(palette.secondary),
-                    );
-                }
-                ui.add_space(10.0);
-                ui.add_enabled_ui(state.watching.is_some(), |ui| {
-                    for (idx, device) in cast.devices.iter().enumerate() {
-                        if idx > 0 {
-                            ui.add_space(6.0);
-                        }
-                        if widgets::button(
-                            ui,
-                            &raised,
-                            &device.name,
-                            widgets::ButtonStyle::Normal,
-                        )
-                        .clicked()
-                        {
-                            actions.push(Action::Cast(CastAction::Start(device.clone())));
-                        }
-                        if !matches!(device.protocol, youtfast_cast::Protocol::Linked { .. }) {
-                            ui.label(
-                                RichText::new(device.host.to_string())
-                                    .font(theme::regular(12.0))
-                                    .color(palette.secondary),
-                            );
-                        }
-                    }
-                });
+        widgets::card(ui, &palette, |ui| {
+            for device in &cast.devices {
+                tv_row(ui, &raised, locale, device, actions);
+                ui.add_space(6.0);
+            }
+            if cast.scanning() {
+                waiting(ui, &palette, &tr(locale, "Searching for TVs…"));
+            } else {
                 if cast.searched && cast.devices.is_empty() && cast.error.is_none() {
-                    ui.label(
-                        RichText::new(tr(
+                    note(
+                        ui,
+                        &palette,
+                        &tr(
                             locale,
-                            "No TVs found. Open YouTube on your TV, check the network, or enter its IP address below.",
-                        ))
-                        .font(theme::regular(13.0))
-                        .color(palette.secondary),
+                            "No TVs found. Turn the TV on, check that it is on the same network, or link it with a code below.",
+                        ),
                     );
                     ui.add_space(6.0);
                 }
-                ui.add_space(4.0);
                 if widgets::button(
                     ui,
                     &raised,
-                    tr(locale, "Search for TVs").as_ref(),
-                    widgets::ButtonStyle::Primary,
+                    &tr(locale, "Search for TVs"),
+                    widgets::ButtonStyle::Normal,
                 )
                 .clicked()
                 {
                     actions.push(Action::Cast(CastAction::Scan));
                 }
-            });
-            ui.add_space(10.0);
-            widgets::card(ui, &palette, |ui| {
-                ui.label(
-                    RichText::new(tr(locale, "Find a YouTube TV by IP address"))
-                        .font(theme::medium(13.5))
-                        .color(palette.text),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let field = widgets::text_input(
-                        ui,
-                        &palette,
-                        &mut cast.address,
-                        widgets::TextInputConfig {
-                            id: egui::Id::new("cast-ip-input"),
-                            width: 180.0,
-                            hint: "192.168.1.10",
-                            password: false,
-                            monospace: true,
-                            char_limit: None,
-                        },
-                    );
-                    if widgets::button(
-                        ui,
-                        &raised,
-                        tr(locale, "Find TV").as_ref(),
-                        widgets::ButtonStyle::Normal,
-                    )
-                    .clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    {
-                        actions.push(Action::Cast(CastAction::FindYouTube(cast.address.clone())));
-                    }
-                });
-                widgets::hairline_divider(ui, &palette);
-                // Works for any YouTube app (Apple TV, consoles, another network).
-                ui.label(
-                    RichText::new(tr(locale, "Link a TV with a code"))
-                        .font(theme::medium(13.5))
-                        .color(palette.text),
-                );
-                ui.label(
-                    RichText::new(tr(
-                        locale,
-                        "On the TV, open YouTube, then Settings, then Link with TV code.",
-                    ))
-                    .font(theme::regular(12.5))
-                    .color(palette.secondary),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let field = widgets::text_input(
-                        ui,
-                        &palette,
-                        &mut cast.code,
-                        widgets::TextInputConfig {
-                            id: egui::Id::new("cast-code-input"),
-                            width: 180.0,
-                            hint: "123 456 789 012",
-                            password: false,
-                            monospace: true,
-                            char_limit: None,
-                        },
-                    );
-                    if widgets::button(
-                        ui,
-                        &raised,
-                        tr(locale, "Link TV").as_ref(),
-                        widgets::ButtonStyle::Normal,
-                    )
-                    .clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    {
-                        actions.push(Action::Cast(CastAction::Link(std::mem::take(
-                            &mut cast.code,
-                        ))));
-                    }
-                });
-            });
-            ui.add_space(8.0);
+            }
+        });
+        ui.add_space(10.0);
+        // Works for any YouTube app (Apple TV, consoles, another network).
+        widgets::card(ui, &palette, |ui| {
             ui.label(
-                RichText::new(tr(
-                    locale,
-                    "The TV uses its YouTube app and account. Local playback pauses only after confirmation.",
-                ))
-                .font(theme::regular(12.5))
-                .color(palette.secondary),
+                RichText::new(tr(locale, "Link a TV with a code"))
+                    .font(theme::medium(13.5))
+                    .color(palette.text),
             );
+            note(
+                ui,
+                &palette,
+                &tr(
+                    locale,
+                    "On the TV, open YouTube, then Settings, then Link with TV code. A linked TV stays in the list.",
+                ),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let id = egui::Id::new("cast-code-input");
+                let field = widgets::text_input(
+                    ui,
+                    &palette,
+                    &mut cast.code,
+                    widgets::TextInputConfig {
+                        id,
+                        width: 180.0,
+                        hint: "123 456 789 012",
+                        password: false,
+                        monospace: true,
+                        char_limit: None,
+                    },
+                );
+                if field.changed() {
+                    group_code(ui.ctx(), id, &mut cast.code);
+                }
+                let whole = cast.code.chars().filter(char::is_ascii_digit).count() == CODE;
+                let entered =
+                    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let link = widgets::button(
+                    ui,
+                    &raised,
+                    &tr(locale, "Link TV"),
+                    if whole {
+                        widgets::ButtonStyle::Primary
+                    } else {
+                        widgets::ButtonStyle::Normal
+                    },
+                );
+                if link.clicked() || entered {
+                    // A code that is refused stays, to be corrected.
+                    let code = if whole {
+                        std::mem::take(&mut cast.code)
+                    } else {
+                        cast.code.clone()
+                    };
+                    actions.push(Action::Cast(CastAction::Link(code)));
+                }
+            });
+        });
+        ui.add_space(10.0);
+        widgets::card(ui, &palette, |ui| {
+            ui.label(
+                RichText::new(tr(locale, "Find a TV by IP address"))
+                    .font(theme::medium(13.5))
+                    .color(palette.text),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let field = widgets::text_input(
+                    ui,
+                    &palette,
+                    &mut cast.address,
+                    widgets::TextInputConfig {
+                        id: egui::Id::new("cast-ip-input"),
+                        width: 180.0,
+                        hint: "192.168.1.10",
+                        password: false,
+                        monospace: true,
+                        char_limit: None,
+                    },
+                );
+                let entered =
+                    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if widgets::button(
+                    ui,
+                    &raised,
+                    &tr(locale, "Find TV"),
+                    widgets::ButtonStyle::Normal,
+                )
+                .clicked()
+                    || entered
+                {
+                    actions.push(Action::Cast(CastAction::FindYouTube(cast.address.clone())));
+                }
+            });
+        });
+    });
+    ui.add_space(8.0);
+    note(
+        ui,
+        &palette,
+        &tr(locale, "The TV uses its YouTube app and account."),
+    );
+}
+
+/// One TV: the whole row chooses it. A linked one can be forgotten.
+fn tv_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    locale: youtfast_i18n::Locale,
+    device: &Device,
+    actions: &mut Vec<Action>,
+) {
+    let linked = matches!(device.protocol, Protocol::Linked { .. });
+    let height = crate::tablet::target(ui.ctx(), 40.0);
+    ui.horizontal(|ui| {
+        let forget = if linked { height + 6.0 } else { 0.0 };
+        let size = egui::vec2((ui.available_width() - forget).max(60.0), height);
+        let (rect, row) = ui.allocate_exact_size(size, egui::Sense::click());
+        row.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &device.name)
+        });
+        let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let fill = if row.hovered() || row.has_focus() {
+            palette.surface_hover
+        } else {
+            palette.surface
+        };
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(10), fill);
+        let icon = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 22.0, rect.center().y),
+            egui::vec2(20.0, 20.0),
+        );
+        Icon::Cast.image(palette.text, 20.0).paint_at(ui, icon);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            device.name.clone(),
+            theme::medium(14.0),
+            palette.text,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 54.0).max(10.0));
+        let name = ui.painter().layout_job(job);
+        ui.painter().galley(
+            egui::pos2(rect.left() + 42.0, rect.center().y - name.size().y / 2.0),
+            name,
+            palette.text,
+        );
+        if row.clicked() {
+            actions.push(Action::Cast(CastAction::Start(device.clone())));
         }
+        if linked
+            && widgets::icon_button(ui, Icon::Close, 16.0, &tr(locale, "Forget this TV")).clicked()
+        {
+            actions.push(Action::Cast(CastAction::Forget(device.clone())));
+        }
+    });
+}
+
+/// Shows a TV code in threes, as the TV does, with the cursor kept at its digit.
+fn group_code(ctx: &egui::Context, id: egui::Id, code: &mut String) {
+    let mut edit = egui::TextEdit::load_state(ctx, id);
+    let at = edit
+        .as_ref()
+        .and_then(|edit| edit.cursor.char_range())
+        .map_or(usize::MAX, |range| usize::from(range.primary.index));
+    let before = code
+        .chars()
+        .take(at)
+        .filter(char::is_ascii_digit)
+        .count()
+        .min(CODE);
+    let digits: Vec<char> = code
+        .chars()
+        .filter(char::is_ascii_digit)
+        .take(CODE)
+        .collect();
+    *code = digits
+        .chunks(3)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(edit) = &mut edit {
+        let cursor = egui::text::CCursor::new(before + before.saturating_sub(1) / 3);
+        edit.cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+        egui::TextEdit::store_state(ctx, id, edit.clone());
+    }
+}
+
+fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
+    let locale = state.settings.language;
+    let palette = state.palette;
+    let raised = widgets::on_card(&palette);
+    let busy = state.cast.busy();
+    let Some(session) = &state.cast.session else {
+        return;
+    };
+    let tall = crate::tablet::target(ui.ctx(), 28.0);
+    let command = |ui: &mut egui::Ui, label: &'static str, strong: bool| {
+        let (font, color, fill) = if strong {
+            (theme::semibold(13.0), palette.window, palette.text)
+        } else {
+            (theme::medium(13.0), palette.text, raised.surface)
+        };
+        let button = egui::Button::new(
+            RichText::new(tr(locale, label).as_ref())
+                .font(font)
+                .color(color),
+        )
+        .fill(fill)
+        .corner_radius(egui::CornerRadius::same(14))
+        .min_size(egui::vec2(0.0, tall));
+        ui.add(button).clicked()
+    };
+    ui.add_enabled_ui(!busy, |ui| {
+        widgets::card(ui, &palette, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(&session.device.name)
+                        .font(theme::semibold(14.5))
+                        .color(palette.text),
+                );
+                let (label, color) = if session.video.is_none() {
+                    ("Connected", palette.green)
+                } else if !session.confirmed {
+                    ("Loading on the TV…", palette.warning)
+                } else if session.status.paused {
+                    ("Paused on the TV", palette.secondary)
+                } else {
+                    ("Playing on the TV", palette.green)
+                };
+                widgets::status_pill(ui, &tr(locale, label), color);
+            });
+            match &session.video {
+                Some(video) => {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&video.title)
+                                .font(theme::regular(12.5))
+                                .color(palette.secondary),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&video.title);
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+                        let toggle = if session.status.paused {
+                            ("Play", Control::Play)
+                        } else {
+                            ("Pause", Control::Pause)
+                        };
+                        for (label, control) in [
+                            toggle,
+                            ("−10 s on TV", Control::Rewind),
+                            ("+10 s on TV", Control::Forward),
+                        ] {
+                            if command(ui, label, false) {
+                                actions.push(Action::Cast(CastAction::Control(control)));
+                            }
+                        }
+                    });
+                }
+                None => note(ui, &palette, &tr(locale, "Open a video to play it there.")),
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+                for (label, control) in [
+                    ("TV volume −", Control::VolumeDown),
+                    ("TV volume +", Control::VolumeUp),
+                ] {
+                    if command(ui, label, false) {
+                        actions.push(Action::Cast(CastAction::Control(control)));
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                if command(ui, "Stop on TV", true) {
+                    actions.push(Action::Cast(CastAction::Control(Control::Stop)));
+                }
+                if command(ui, "Disconnect; keep TV playing", false) {
+                    actions.push(Action::Cast(CastAction::Disconnect));
+                }
+            });
+        });
+        ui.add_space(8.0);
+        note(
+            ui,
+            &palette,
+            &tr(
+                locale,
+                "The player's controls and the media keys steer the TV too.",
+            ),
+        );
     });
 }
 
@@ -391,10 +494,9 @@ mod tests {
             ..Default::default()
         };
         state.cast.prepare(CastAction::Open, None, 0.0, 0);
-        state.cast.finish(Reply::Scanned {
-            devices: Ok(vec![device()]),
-            helper_missing: false,
-        });
+        state.cast.finish(Reply::Found(device()));
+        state.cast.finish(Reply::Scanned(Ok(())));
+        state.cast.open = true;
         state
     }
 
@@ -462,14 +564,17 @@ mod tests {
     fn enter_submits_only_the_focused_picker_field() {
         for (field, expected) in [
             ("cast-ip-input", CastAction::FindYouTube("192.0.2.1".into())),
-            ("cast-code-input", CastAction::Link("123456789012".into())),
+            (
+                "cast-code-input",
+                CastAction::Link("123 456 789 012".into()),
+            ),
         ] {
             let ctx = egui::Context::default();
             let mut state = fixture();
             let mut actions = Vec::new();
             let size = egui::vec2(900., 800.);
             state.cast.address = "192.0.2.1".into();
-            state.cast.code = "123456789012".into();
+            state.cast.code = "123 456 789 012".into();
             render(&ctx, &mut state, size, vec![], &mut actions);
             ctx.memory_mut(|m| m.request_focus(egui::Id::new(field)));
             render(&ctx, &mut state, size, vec![], &mut actions);
@@ -566,9 +671,10 @@ mod tests {
                 .prepare(CastAction::Start(device()), state.watching.as_ref(), 0.0, 1);
             state.cast.finish(Reply::Started {
                 device: device(),
-                video: "abcdefghijk".into(),
+                video: Some("abcdefghijk".into()),
                 result: Ok(()),
             });
+            state.cast.open = true;
             let mut actions = Vec::new();
             render(
                 &ctx,
@@ -595,14 +701,10 @@ mod tests {
     }
 
     #[test]
-    fn missing_helper_and_empty_discovery_render_recovery_in_both_themes_and_languages() {
+    fn an_empty_search_renders_recovery_in_both_themes_and_languages() {
         for locale in [Locale::English, Locale::PortugueseBrazil] {
             for light in [false, true] {
-                for (error, helper_missing) in [
-                    (None, false),
-                    (None, true),
-                    (Some(Error::MissingHelper), false),
-                ] {
+                for error in [None, Some(Error::Unavailable)] {
                     let ctx = egui::Context::default();
                     let mut state = fixture();
                     state.settings.language = locale;
@@ -614,48 +716,85 @@ mod tests {
                     youtfast_appearance::theme::apply(&ctx, &state.palette);
                     state.cast.devices.clear();
                     state.cast.error = error;
-                    state.cast.helper_missing = helper_missing;
                     let mut actions = Vec::new();
-                    render(
-                        &ctx,
-                        &mut state,
-                        egui::vec2(480.0, 650.0),
-                        vec![],
-                        &mut actions,
-                    );
-                    let labels = render(
-                        &ctx,
-                        &mut state,
-                        egui::vec2(480.0, 650.0),
-                        vec![],
-                        &mut actions,
-                    );
-                    assert!(
-                        labels
-                            .iter()
-                            .any(|(text, _)| text == tr(locale, "Search for TVs").as_ref())
-                    );
-                    let guidance = "Google Cast is optional: without the catt tool, only TVs with the YouTube app are found.";
-                    let empty = "No TVs found. Open YouTube on your TV, check the network, or enter its IP address below.";
-                    let expected = if helper_missing {
-                        vec![guidance, "Install catt"]
-                    } else if error.is_some() {
-                        vec!["Install catt"]
-                    } else {
-                        vec![empty]
-                    };
-                    for label in expected {
+                    let size = egui::vec2(480.0, 650.0);
+                    render(&ctx, &mut state, size, vec![], &mut actions);
+                    let labels = render(&ctx, &mut state, size, vec![], &mut actions);
+                    let empty = "No TVs found. Turn the TV on, check that it is on the same network, or link it with a code below.";
+                    let expected = error.map_or(empty, Error::message);
+                    for label in ["Search for TVs", expected] {
                         assert!(
                             labels
                                 .iter()
-                                .any(|(text, _)| text == tr(locale, label).as_ref()),
-                            "missing {label} for error={error:?} helper_missing={helper_missing}"
+                                .any(|(text, _)| text == message(locale, label).as_ref()),
+                            "missing {label} for error={error:?}"
                         );
                     }
                     assert!(actions.is_empty());
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_code_is_shown_in_threes_and_stops_at_twelve_digits() {
+        let ctx = egui::Context::default();
+        for (typed, shown) in [
+            ("1", "1"),
+            ("1234", "123 4"),
+            ("123-456 789012", "123 456 789 012"),
+            ("1234567890123", "123 456 789 012"),
+            ("abc", ""),
+        ] {
+            let mut code = typed.to_owned();
+            group_code(&ctx, egui::Id::new("code"), &mut code);
+            assert_eq!(code, shown);
+        }
+    }
+
+    #[test]
+    fn typing_a_code_digit_by_digit_keeps_the_order() {
+        let ctx = egui::Context::default();
+        let mut state = fixture();
+        let mut actions = Vec::new();
+        let size = egui::vec2(900.0, 800.0);
+        render(&ctx, &mut state, size, vec![], &mut actions);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("cast-code-input")));
+        render(&ctx, &mut state, size, vec![], &mut actions);
+        for digit in "123456789012".chars() {
+            let typed = vec![egui::Event::Text(digit.to_string())];
+            render(&ctx, &mut state, size, typed, &mut actions);
+        }
+        assert_eq!(state.cast.code, "123 456 789 012");
+    }
+
+    #[test]
+    fn a_linked_tv_can_be_forgotten_and_a_start_cancelled() {
+        let ctx = egui::Context::default();
+        let mut state = fixture();
+        let tv = youtfast_cast::linked("synthetic".into(), "Attic TV".into());
+        state.cast.devices = vec![tv.clone()];
+        let mut actions = Vec::new();
+        let size = egui::vec2(900.0, 800.0);
+        let find = |labels: &[(String, egui::Pos2)], label: &str| {
+            labels
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .1
+        };
+        render(&ctx, &mut state, size, vec![], &mut actions);
+        let labels = render(&ctx, &mut state, size, vec![], &mut actions);
+        click(&ctx, &mut state, find(&labels, "Attic TV"), &mut actions);
+        assert_eq!(actions, [Action::Cast(CastAction::Start(tv.clone()))]);
+        actions.clear();
+        state
+            .cast
+            .prepare(CastAction::Start(tv), state.watching.as_ref(), 0.0, 1);
+        render(&ctx, &mut state, size, vec![], &mut actions);
+        let labels = render(&ctx, &mut state, size, vec![], &mut actions);
+        click(&ctx, &mut state, find(&labels, "Cancel"), &mut actions);
+        assert_eq!(actions, [Action::Cast(CastAction::Disconnect)]);
     }
 
     #[test]
@@ -677,7 +816,6 @@ mod tests {
             state.palette = youtfast_appearance::theme::Palette::dark();
             youtfast_appearance::theme::apply(&ctx, &state.palette);
             state.cast.devices.clear();
-            state.cast.helper_missing = true;
             state.watching.as_mut().unwrap().title =
                 "Travel around the world — a native experience for watching and discovering".into();
             let mut actions = Vec::new();
@@ -733,9 +871,10 @@ mod tests {
             .prepare(CastAction::Start(device()), state.watching.as_ref(), 0.0, 1);
         state.cast.finish(Reply::Started {
             device: device(),
-            video: "abcdefghijk".into(),
+            video: Some("abcdefghijk".into()),
             result: Ok(()),
         });
+        state.cast.open = true;
         let size = egui::vec2(480.0, 360.0);
         let mut actions = Vec::new();
         render(&ctx, &mut state, size, vec![], &mut actions);

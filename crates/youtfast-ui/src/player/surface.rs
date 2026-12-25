@@ -96,6 +96,8 @@ pub(super) struct PictureContent<'a> {
     pub held: Option<egui::Vec2>,
     /// The still picture over a video that has none of its own yet, and how much of it is left.
     pub poster: Option<(egui::Image<'static>, f32)>,
+    /// The TV that plays the video instead.
+    pub tv: Option<&'a str>,
 }
 
 pub(crate) fn picture_rounded(
@@ -133,10 +135,11 @@ pub(crate) fn picture_held(
     surface: Option<&VideoSurface>,
     held: Option<egui::Vec2>,
 ) {
+    let tv = state.cast.shown_tv(state.watching.as_ref());
     let thumbnail = state
         .watching
         .as_ref()
-        .filter(|_| state.audio_only)
+        .filter(|_| state.audio_only || tv.is_some())
         .map(|video| {
             state
                 .dearrow_thumbnail_url(video)
@@ -169,6 +172,7 @@ pub(crate) fn picture_held(
             demo_synthetic_images,
             held,
             poster: poster(ui, state, surface),
+            tv,
         },
         status.map(PictureStatus::from).as_ref(),
         surface,
@@ -185,6 +189,19 @@ pub(super) fn picture_content(
 ) {
     let locale = content.locale;
     ui.painter().rect_filled(rect, radius, Color32::BLACK);
+    if let Some(tv) = content.tv {
+        on_tv(ui, rect, radius, locale, content.thumbnail, tv);
+        if status.is_some_and(|status| status.buffering) {
+            let size = (rect.height() / 8.0).clamp(16.0, 32.0);
+            let below = rect.center() + vec2(0.0, rect.height() * 0.3);
+            paint_buffering_spinner(
+                ui,
+                Rect::from_center_size(below, vec2(size, size)),
+                Color32::WHITE,
+            );
+        }
+        return;
+    }
     if content.audio_only {
         if let Some(thumbnail) = content.thumbnail {
             youtfast_app::images::remote(ui, thumbnail)
@@ -266,6 +283,46 @@ pub(super) fn picture_content(
             Color32::WHITE,
         );
     }
+}
+
+/// The video's still picture with the name of the TV that plays it.
+fn on_tv(
+    ui: &mut Ui,
+    rect: Rect,
+    radius: CornerRadius,
+    locale: Locale,
+    thumbnail: Option<&str>,
+    tv: &str,
+) {
+    if let Some(thumbnail) = thumbnail {
+        youtfast_app::images::remote(ui, thumbnail)
+            .fit_to_exact_size(rect.size())
+            .corner_radius(radius)
+            .paint_at(ui, rect);
+    }
+    ui.painter()
+        .rect_filled(rect, radius, Color32::from_black_alpha(170));
+    let small = rect.height() < 220.0;
+    let (icon, font) = if small {
+        (22.0, theme::medium(12.5))
+    } else {
+        (40.0, theme::semibold(17.0))
+    };
+    let text = youtfast_i18n::format(locale, "Playing on {tv}", &[("tv", tv)]);
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, Color32::WHITE);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 24.0).max(10.0));
+    let text = ui.painter().layout_job(job);
+    // Above the middle, which the play button covers while the controls show.
+    let middle = rect.top() + rect.height() * if small { 0.3 } else { 0.24 };
+    let place = Rect::from_center_size(pos2(rect.center().x, middle), vec2(icon, icon));
+    youtfast_appearance::icons::Icon::Cast
+        .image(Color32::WHITE, icon)
+        .paint_at(ui, place);
+    ui.painter().galley(
+        pos2(rect.center().x - text.size().x / 2.0, place.bottom() + 6.0),
+        text,
+        Color32::WHITE,
+    );
 }
 
 /// Draws the buffering spinner at ~30 fps while visible and skips repaints when
@@ -455,6 +512,7 @@ mod tests {
         let content = || PictureContent {
             held: None,
             poster: None,
+            tv: None,
             locale: Locale::default(),
             audio_only: false,
             thumbnail: None,

@@ -224,136 +224,96 @@ oder eine Suche an das bereits geöffnete Fenster, statt ein weiteres zu öffnen
 
 ## Auf TV übertragen
 
-Die TV-Auswahl unterstützt drei Wege. YouTube-TVs mit DIAL/Lounge nutzen native
-Netzwerkfunktionen und benötigen kein Hilfsprogramm. Dazu gehören Modelle von
-Samsung, LG, Roku, Fire TV und Android/Google TV, die YouTube über DIAL
-bereitstellen; bietet ein TV sowohl DIAL als auch Google Cast, behält die Auswahl
-beide Verbindungsoptionen. Lokale IP-Adressen unterscheiden TVs mit demselben
-Namen. Jedes Gerät, dessen YouTube-App **Mit TV-Code verknüpfen** anzeigt (Apple
-TV, Spielkonsolen, ein TV in einem anderen Netzwerk oder hinter einer
-Gastnetz-Isolierung), kann stattdessen mit diesem Code verknüpft werden. Die
-Unterstützung für Google Cast ist optional und nutzt
-[`catt`](https://github.com/skorokithakis/catt), separat im `PATH` installiert.
-Wenn Sie zum Beispiel bereits pipx verwenden, installieren Sie es mit
-`pipx install catt`. Folgen Sie den Installationsanweisungen von catt für Ihr
-Betriebssystem, prüfen Sie `catt --version` in der Umgebung, aus der YouTFast
-gestartet wird, und starten Sie YouTFast neu, falls Sie den `PATH` geändert
-haben. Auf Windows findet YouTFast catt auch dort, wo pip
-(`pip install --user catt`) und pipx (`pipx install catt`) es ablegen —
-`%APPDATA%\Python\Python3*\Scripts` und `%USERPROFILE%\.local\bin`, Ordner, die
-nicht im `PATH` einer Desktop-Anwendung liegen —, deshalb genügt einer der
-beiden Befehle, und ein laufendes YouTFast findet es bei der nächsten Suche.
-Solange catt fehlt, zeigt der Auswahldialog das als Hinweis neben den
-Ergebnissen an, statt eine fehlgeschlagene Suche zu melden; die Wege über
-IP-Adresse und TV-Code brauchen kein Hilfsprogramm. YouTFast installiert das
-Hilfsprogramm nie automatisch. Das Hilfsprogramm
-und seine Python-Abhängigkeiten sind nicht in den Release-Archiven enthalten.
-Flatpak kann kein beliebiges Hilfsprogramm des Host-Systems nutzen; diese
-Integration ist für das Flatpak-Paket noch nicht freigegeben.
+YouTFast spielt Videos in der YouTube-App eines TVs ab, so wie es ein Telefon
+mit einem Chromecast tut. Der TV streamt das Video selbst; YouTFast ist seine
+Fernbedienung. Ein zusätzliches Programm ist nicht nötig. Es gibt drei Wege,
+einen TV zu erreichen:
 
-1. Schalten Sie den TV oder Chromecast ein und verbinden Sie ihn mit dem lokalen
-   Netzwerk des Computers. Gastnetz-Isolierung und blockiertes Multicast können
-   die Erkennung verhindern; die Suche wird über jede private
-   Netzwerkschnittstelle gesendet, sodass VPNs und Container-Bridges das Netzwerk
-   des TVs nicht verbergen. Unter Windows kann die Firewall die Antworten der TVs
-   auf eine netzwerkweite Suche verwerfen: Erlauben Sie YouTFast, wenn Windows
-   nachfragt, oder nutzen Sie die unten beschriebenen Optionen per IP oder
-   TV-Code. Diese Version akzeptiert private/Link-Local-IP-Adressen. Google Cast
-   nutzt Port 8009; YouTube DIAL nutzt den vom TV angekündigten Endpunkt.
-2. Öffnen Sie ein YouTube-Video in YouTFast und klicken Sie in der
-   Player-Steuerung neben **Nur Audio** auf **Auf TV übertragen**, oder nutzen Sie
-   die Schaltfläche in der oberen Leiste.
-   Die Erkennung läuft nur, wenn Sie die Auswahl zum ersten Mal öffnen oder
-   **TVs suchen** drücken; es gibt keinen Netzwerk-Scan im Hintergrund.
-   YouTube-TVs werden über SSDP und verifizierte DIAL-Endpunkte erkannt;
-   AirPlay- und Google-Cast-Ankündigungen werden ebenfalls auf
-   YouTube-DIAL-Unterstützung geprüft. Fehlt ein TV, geben Sie seine IP unter
-   **YouTube-TV über IP suchen** ein und drücken Sie **TV suchen**. Die manuelle
-   Suche fragt diese Adresse nach ihrem DIAL-Endpunkt und probiert dann die
-   üblichen Pfade auf den Ports 8080, 8008 und 8060.
-   Bei der Erkennung oder IP-Suche wird keine App gestartet.
+- **Google Cast**: Chromecast, Google TV Streamer und TVs mit integriertem Cast.
+- **DIAL**: Samsung, LG, Roku, Fire TV und andere TVs, die ihre YouTube-App im
+  Netzwerk bereitstellen. Ein TV, der beides bietet, wird nur einmal aufgeführt.
+- **TV-Code**: jedes Gerät, dessen YouTube-App **Mit TV-Code verknüpfen**
+  anzeigt (Apple TV, Spielkonsolen, ein TV in einem anderen Netzwerk).
+
+1. Schalten Sie den TV ein und verbinden Sie ihn mit demselben lokalen Netzwerk.
+   Gastnetz-Isolierung und blockiertes Multicast können die Erkennung
+   verhindern; die Suche wird über jede private Netzwerkschnittstelle gesendet,
+   sodass VPNs und Container-Bridges das Netzwerk des TVs nicht verbergen. Eine
+   Firewall kann die Antworten der TVs auf eine netzwerkweite Suche verwerfen:
+   Erlauben Sie YouTFast unter Windows, wenn Windows nachfragt, oder nutzen Sie
+   die unten beschriebenen Optionen per IP oder TV-Code. Nur private und
+   Link-Local-Adressen werden akzeptiert. Google Cast nutzt Port 8009; DIAL
+   nutzt den vom TV angekündigten Endpunkt.
+2. Klicken Sie im Player oder in der oberen Leiste auf **Auf TV übertragen**.
+   Die Suche beginnt, wenn die Auswahl geöffnet wird, und TVs erscheinen, sobald
+   sie antworten; es gibt keinen Netzwerk-Scan im Hintergrund, und bei einer
+   Suche wird keine App gestartet.
+   Fehlt ein TV, geben Sie seine IP unter **TV über IP-Adresse suchen** ein und
+   drücken Sie **TV suchen**.
    Um per Code zu verknüpfen, öffnen Sie YouTube auf dem TV, dann
    **Einstellungen → Mit TV-Code verknüpfen**, geben den 12-stelligen Code unter
    **TV mit Code verknüpfen** ein und drücken **TV verknüpfen**. Der Code wird
-   einmal verwendet und nicht gespeichert; der verknüpfte TV wird über die Server
-   von YouTube erreicht und bleibt in der Liste, bis YouTFast beendet wird.
-3. Wählen Sie das Gerät. YouTFast sendet den kanonischen Videolink und die lokale
-   Position, abgerundet auf ganze Sekunden. Live-Videos fordern den aktuellen
-   Live-Stand an. Der lokale Player spielt weiter, bis der TV das angeforderte
-   Video als laufend meldet, und wartet dabei bis zu einer Minute auf Werbung und
-   die Kontoauswahl des TVs. Bei DIAL tritt die Wahl des TVs dessen YouTube-App
-   bei, wenn sie bereits geöffnet ist, oder öffnet sie, und baut eine
-   Lounge-Verbindung im Arbeitsspeicher auf; eine untätige Verbindung wird
-   automatisch erneuert. Fordert der TV Sie auf, sich anzumelden, ein Konto zu
-   wählen oder als Gast zuzusehen, treffen Sie die Wahl am TV; YouTFast wickelt
-   diese Anmeldung nie ab.
-   Eine verspätete Bestätigung pausiert nie ein anderes lokales
-   Video, auch nicht eine neu geöffnete Wiedergabe desselben Videos.
-4. Nutzen Sie die ausdrücklichen TV-Steuerelemente des Bedienfelds: Wiedergabe,
-   Pause, zehn Sekunden zurück/vor, Lautstärke um zehn Prozentpunkte
-   leiser/lauter und **Auf TV stoppen**. Befehle werden einzeln gesendet; das
-   Bedienfeld synchronisiert den TV-Status nicht fortlaufend.
-5. Das Schließen des Bedienfelds blendet es nur aus. Öffnen Sie es über die obere
-   Leiste erneut, um dasselbe Ziel zu steuern. **Trennen; TV weiterspielen
-   lassen** oder das Beenden von YouTFast lässt die Wiedergabe auf dem TV laufen
-   und verwirft die Steuersitzung im Arbeitsspeicher. **Auf TV stoppen** bittet
-   einen Cast-Empfänger, anzuhalten, oder schließt die YouTube-App per DIAL; ein
-   TV, der das Schließen nicht erlaubt, oder einer, der per Code verknüpft ist,
-   stoppt das Video. Keine der beiden Aktionen
-   setzt den lokalen Player automatisch fort.
+   einmal verwendet. Der verknüpfte TV bleibt in der Liste, bis Sie ihn mit dem
+   Kreuz neben seinem Namen entfernen; sein Name und seine Bildschirmkennung
+   werden in der Einstellungsdatei auf diesem Gerät gespeichert.
+3. Wählen Sie den TV. Das geöffnete Video läuft dort ab derselben Position
+   weiter, ein Live-Video am aktuellen Live-Stand, und pausiert hier. Ohne
+   geöffnetes Video verbindet sich YouTFast nur, und das nächste Video, das Sie
+   öffnen, wird auf dem TV abgespielt. Zeigt der TV Werbung oder fragt, wer
+   zuschaut, antworten Sie am TV; YouTFast wickelt diese Anmeldung nie ab.
+   **Abbrechen** beendet das Warten. Startet der TV nicht, läuft die Wiedergabe
+   hier unverändert weiter.
+4. Solange die Verbindung besteht, zeigt der Player **Wiedergabe auf** und den
+   Namen des TVs. Wiedergabe, Pause, Suchleiste, Kapitel, Lautstärke und
+   Stummschaltung des Players, der Miniplayer, die Tastaturkürzel und die
+   Medientasten steuern alle den TV. Jedes Video, das Sie öffnen, sowie Weiter
+   und Zurück, werden auf dem TV abgespielt. Die Warteschlange und, bei
+   automatischer Wiedergabe, die nächsten Videos werden mitgeschickt, sodass der
+   TV von selbst weiterspielt, auch wenn dieses Gerät in den Ruhezustand geht;
+   YouTFast folgt ihm zum nächsten Video. Geschwindigkeit, Untertitel, Qualität
+   und Nur Audio gehören zum Player hier und ändern den TV nicht.
+5. Öffnen Sie **Auf TV übertragen** erneut für die Fernbedienung: Wiedergabe,
+   Pause, zehn Sekunden zurück oder vor und Lautstärke. **Auf TV stoppen**
+   beendet das Video dort und schließt die YouTube-App, wo der TV es erlaubt.
+   **Trennen; TV weiterspielen lassen** lässt den TV unberührt. In beiden Fällen
+   übernimmt der Player hier die Position des TVs, pausiert. Wird YouTFast
+   beendet, spielt der TV weiter.
 
-Das Bedienfeld ist eine separate Fernbedienung: Die Steuerelemente des lokalen
-Players, die Tastaturkürzel und die Desktop-Medientasten steuern weiterhin den
-Computer. Der Punkt an der Cast-Schaltfläche bedeutet, dass ein Ziel gemerkt ist,
-nicht, dass die Wiedergabe noch läuft. Eine erfolgreiche erste Bestätigung ist
-eine Momentaufnahme; Änderungen am TV werden nicht abgefragt. Eine
-Zeitüberschreitung oder ein Fehler kann auftreten, nachdem der TV bereits
-gestartet hat: Prüfen Sie den TV, bevor Sie erneut senden. Das Bedienfeld behält
-ein unsicheres Ziel, sodass Sie es trotzdem stoppen oder trennen können.
-
-Google-Cast-Ziele sind Chromecast, Google TV Streamer
-sowie kompatible Google-TV-, Android-TV-, LG-, Samsung- und andere TVs mit
-aktiviertem Cast. Die Unterstützung hängt vom genauen Modell und der Firmware ab,
-nicht von der Marke. Bekannte Google-Lautsprecher (Home, Nest Mini, Nest Audio,
-Chromecast Audio) werden aus der Liste ausgeschlossen; andere reine
-Audio-Cast-Geräte können trotzdem erscheinen und sind keine Videoziele. Ein TV,
-der seine Lautstärke nicht meldet (zum Beispiel mit Ton über einen
-HDMI-ARC-Receiver), regelt die Lautstärke über seine eigene Fernbedienung.
-DIAL-Ziele benötigen eine funktionierende YouTube-App, die eine
-Bildschirmkennung bereitstellt, und Zugang zu YouTube Lounge. AirPlay ist nur ein
-Hinweis bei der Erkennung; Medien werden nicht über AirPlay, Miracast oder DLNA
-gesendet. Die Freigabe für natives Windows/macOS und Flatpak steht noch aus. Die
-Lounge-API ist undokumentiert und kann sich unabhängig von YouTFast ändern; ihre
-Protokollreferenzen sind die Projekte ytcast und casttube.
+Die Unterstützung hängt vom genauen Modell und der Firmware ab, nicht von der
+Marke. Geräte, die keine Videoausgabe ankündigen, etwa smarte Lautsprecher,
+werden aus der Liste ausgeschlossen. Ein TV, der seine Lautstärke nicht meldet
+(zum Beispiel mit Ton über einen HDMI-ARC-Receiver), regelt die Lautstärke über
+seine eigene Fernbedienung. AirPlay ist nur ein Hinweis bei der Erkennung;
+Medien werden nicht über AirPlay, Miracast oder DLNA gesendet. Die Lounge-API
+von YouTube, die die Videos startet und steuert, ist undokumentiert und kann
+sich unabhängig von YouTFast ändern. Ein Cast-Gerät weist sich mit einem selbst
+erstellten Zertifikat aus, sodass YouTFast nicht prüfen kann, welches Gerät im
+lokalen Netzwerk antwortet; es sendet ihm keine Kontodaten. Die
+Protokollreferenzen sind die Projekte pychromecast, ytcast, casttube und
+pyytlounge.
 
 Die YouTube-App und das Konto des TVs übernehmen die Wiedergabe, einschließlich
 Werbung und Zugriffsbeschränkungen. YouTFast überträgt weder seine Kontositzung
 noch Browser-Cookies oder die lokale Mediathek. Wenn
 **Sponsoren überspringen (SponsorBlock)** aktiviert ist, prüft YouTFast außerdem
-die TV-Position des gesendeten Videos und sendet Sprungbefehle aus der Ferne über
-DIAL/Lounge oder Google Cast (`catt`). Es überspringt automatisch Sprungsegmente
-für Kategorien mit **Automatisch überspringen** (Stummschalt-Segmente werden auf
-dem TV nicht stummgeschaltet). Lassen Sie YouTFast laufen und verbunden; Trennen oder
-das Deaktivieren von SponsorBlock beendet weitere automatische Sprünge.
-Das gilt für das ausdrücklich gesendete Video, nicht für nachfolgende Videos, die
-die automatische Wiedergabe des TVs auswählt. Livestreams, pausierte Wiedergabe
-und fehlende Positionsdaten werden nicht übersprungen. Die Prüfungen laufen in
-der Nähe eines Segments etwa alle zwei Sekunden und bis zu zehn Sekunden
-auseinander, wenn das nächste weit entfernt ist. Die Positionsabfrage am TV und
-der Start des Hilfsprogramms können einen Sprung verzögern; die letzten zwei
-Sekunden eines Segments bleiben unangetastet. Werbeereignisse von Lounge
-unterdrücken Sponsor-Sprünge; `catt` liefert kein zuverlässiges separates
-Werbekennzeichen, daher verlässt sich Cast auf den Wiedergabestatus und die
-Sprungfähigkeit des Empfängers. YouTube-Werbung wird dadurch nicht blockiert.
-Die Freigabe mit physischen TVs/Chromecasts und auf nativen Plattformen steht
-noch aus.
+die Position des TVs und sendet Sprungbefehle über die Lounge-API von YouTube.
+Es überspringt automatisch Sprungsegmente für Kategorien mit
+**Automatisch überspringen** (Stummschalt-Segmente werden auf dem TV nicht
+stummgeschaltet). Lassen Sie YouTFast laufen und verbunden; Trennen oder das
+Deaktivieren von SponsorBlock beendet weitere automatische Sprünge. Livestreams,
+pausierte Wiedergabe und fehlende Positionsdaten werden nicht übersprungen. Die
+Prüfungen laufen in der Nähe eines Segments etwa alle zwei Sekunden und bis zu
+zehn Sekunden auseinander, wenn das nächste weit entfernt ist, sodass ein Sprung
+spät kommen kann; die letzten zwei Sekunden eines Segments bleiben unangetastet.
+Während einer Werbung wird kein Segment übersprungen. YouTube-Werbung wird
+dadurch nicht blockiert. Die Freigabe mit physischen TVs/Chromecasts und auf
+nativen Plattformen steht noch aus.
 
-Lokale Untertitel-Einstellungen, lokale automatische Wiedergabe/Warteschlange und
-die Regeln der Verlaufssynchronisierung des Kontos werden nicht an den TV
-übertragen;
-YouTube auf dem TV kann einen eigenen Verlauf aufzeichnen. Erkennungsergebnisse
-und der ausgewählte TV werden nur im Arbeitsspeicher gehalten. Rohe Ausgaben und
-Fehler des Hilfsprogramms werden nie angezeigt oder protokolliert, auch nicht bei
+Lokale Untertitel-Einstellungen und die Regeln der Verlaufssynchronisierung des
+Kontos werden nicht an den TV übertragen; YouTube auf dem TV kann einen eigenen
+Verlauf aufzeichnen. Erkennungsergebnisse und der ausgewählte TV werden nur im
+Arbeitsspeicher gehalten, außer bei einem per Code verknüpften TV. TV-Adressen,
+Codes und Bildschirmkennungen werden nie protokolliert, auch nicht bei
 ausführlicher Protokollierung.
 
 ## Ihre Mediathek, mit oder ohne Konto

@@ -66,7 +66,7 @@ All paths below are relative to [`crates/`](../crates/).
 | `youtfast-ui` | `frame`: shell with `topbar`, `sidebar`, `shortcuts` and `toast`; `palette`: command palette modal; `player`, `watch`, `downloads`, `library`, `widgets`, `settings`, `account`: presentation; `tablet`: the touch interface, with `tablet::gesture` (what a finger on the video means) and `tablet::journey` (where the video is between page, corner and full screen); `motion`: transitions, which move and fade shapes already painted in this frame or copied from an earlier one and ask for frames only while something moves; `bench`: frame-cost harness |
 | `youtfast-app` | `App`: runtime handles; `state`, `snapshots`, `history_cache`, `listing_caches`: view state; `lifecycle`, `frame`, `events`, `apply`: startup, frame loop, backend events and actions; `loading`, `watch`, `downloads`, `selection`, `accounts`, `notifications`, `player`, `images`, `dearrow`, `device_sync`, `now_playing` |
 | `youtfast-backend` | `lib`: interface handle; `protocol`: `Command`, `Event`, `Slot`; `runtime` and `context`: worker startup and shared state; `dispatch`: task ordering; `commands/`: routing and domain handlers; `loading`: deadlines and cancellation; `recommendations`: For you candidates; `sessions`: account changes; `persistence`: background writers and final saves; `downloads`: signed-out download queue manager; `sync`: direct peer-to-peer device library listener and client |
-| `youtfast-cast` | `src/lib.rs`: Google Cast adapter; `dial`: discovery/app lifecycle; `lounge`: YouTube on TV transport |
+| `youtfast-cast` | `src/lib.rs`: requests and their worker; `castv2`: Google Cast channel; `dial`: discovery/app lifecycle; `lounge`: YouTube on TV transport |
 | `youtfast-youtube` | `backoff`: shared request circuit; `innertube`: data/account API; `ytdlp`: extraction JSON; `download`: signed-out yt-dlp runner, line parser and progress tracker; `extras`: captions/storyboards; `thumbs`: bounded image cache; `sponsorblock`: segments; `dearrow`: community titles/thumbnails |
 | `youtfast-logic` | `alerts`, `history`, `recommend`, `video_tabs`, `warm_pool`: pure decisions over application data |
 | `youtfast-storage` | `library`, `settings`, `downloads`, `recommendations`, `account`, `takeout`, `backup`, `sync`, `paths`: persistence, disposable local recommendation cache, credentials, imports, exports and device sync |
@@ -275,7 +275,7 @@ order when merging device resume metadata.
 | Comments | `commentSurfaceKey` resolves attachments and voice transcripts; written content wins over a transcript; thread priority marks pinned comments |
 | Continuations | Both endpoint and button forms can load comment replies/pages; authenticated continuations keep their session context |
 | Links in rich text | `Span` maps same-video timestamps, including `0:00`, to seeks; other video/channel/web links retain their target |
-| TLS | All transports use `reqwest`. InnerTube uses the OS verifier (`rustls-platform-verifier`, cached process-wide via `PLATFORM_TLS`); thumbnails, DeArrow, SponsorBlock and the updater use `youtfast-http` with Mozilla roots, isolated from authenticated clients. Only thumbnails automatically follow redirects. The updater validates each destination. DIAL LAN HTTP reuses a plain client. |
+| TLS | All HTTP transports use `reqwest`. InnerTube uses the OS verifier (`rustls-platform-verifier`, cached process-wide via `PLATFORM_TLS`); thumbnails, DeArrow, SponsorBlock and the updater use `youtfast-http` with Mozilla roots, isolated from authenticated clients. Only thumbnails automatically follow redirects. The updater validates each destination. DIAL LAN HTTP reuses a plain client. The Google Cast channel (`castv2`) is not HTTP: it uses `rustls` directly, only to local addresses, and accepts the certificate the device made itself, as every sender must; it carries no account data. |
 | History sync | Explicitly opt-in; one report per playback after two seconds of active play, bound to the session at playback start; HTTPS YouTube tracking hosts only, no redirects |
 | SponsorBlock | Off by default; requests use the first four hex digits of the video ID's SHA-256, never the full ID; per-category behaviors (`auto_skip`, `manual_skip`, `seek_bar_only`, `ignore`) apply to `skip` and `mute` segment actions |
 | DeArrow | Off by default; branding requests send the first four hex digits of the video ID's SHA-256, cap the decoded response at 1 MiB and keep only the selected branding in a bounded in-memory cache (`DEARROW_CACHE_LIMIT`); optional community thumbnails from `dearrow-thumb.ajay.app` send the video ID and are kept in memory only (`thumbs::is_memory_only`), never written to disk. Disabling thumbnails revokes their queued requests and outstanding replies; disabling both switches also revokes branding lookups |
@@ -534,8 +534,8 @@ a one-time notice) and completely independent of signed-in accounts:
 ```mermaid
 flowchart LR
     Action[Explicit cast action] --> Worker[Lazy serialized worker]
-    Worker --> Catt[catt helper]
-    Catt --> Cast[Google Cast TV]
+    Worker --> Cast[Cast v2 channel: opens YouTube, volume]
+    Cast --> Chromecast[Google Cast TV]
     Worker --> DIAL[DIAL discovery + app lifecycle]
     DIAL --> TV[Selected local TV]
     Worker --> Lounge[YouTube Lounge transport]
@@ -545,8 +545,17 @@ flowchart LR
 
 The worker is outside the interface and InnerTube session runtime. Discovery
 alone never starts playback, and an AirPlay advert never authorizes AirPlay
-transport. Lounge pairing IDs/tokens live only in its worker; account cookies,
-raw helper output, TV addresses and transport errors are not persisted.
+transport. Google Cast and DIAL only open YouTube on the TV and learn its screen
+identifier; the Lounge API plays and steers the videos for all of them. Lounge
+tokens live only in the worker. The screen identifier and name of a TV linked
+with a code are kept in the settings (`linked_tvs`); account cookies, TV
+addresses and transport errors are not persisted.
+
+While a session exists, `App::shown_status` gives the views, media keys and
+picture-in-picture the TV's status in place of mpv's, `App::cast_steers` turns
+the player's own actions into TV commands, and `open_video` sends the video to
+the TV without resolving a stream. When the session ends, its position returns
+to the library and to the local player, paused.
 
 ## Desktop and view conventions
 

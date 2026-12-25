@@ -208,7 +208,8 @@ pub(crate) fn fixture(page: &str) -> State {
     state.mini_closed = true;
     state.view = match page {
         "watch" | "transcript" | "shorts" | "fullscreen" | "theater" | "cast"
-        | "cast-connected" | "cast-missing" | "player-error" | "player-opening" => View::Watch,
+        | "cast-connected" | "cast-playing" | "cast-missing" | "player-error"
+        | "player-opening" => View::Watch,
         "results" => View::Results,
         "subscriptions" => View::Subscriptions,
         "channel" => View::Channel,
@@ -277,7 +278,10 @@ pub(crate) fn fixture(page: &str) -> State {
     if page == "mini" {
         state.mini_closed = false;
     }
-    if matches!(page, "cast" | "cast-connected" | "cast-missing") {
+    if matches!(
+        page,
+        "cast" | "cast-connected" | "cast-playing" | "cast-missing"
+    ) {
         use youtfast_cast::{Action, Device, Reply};
         let device = Device {
             protocol: youtfast_cast::Protocol::GoogleCast,
@@ -285,15 +289,11 @@ pub(crate) fn fixture(page: &str) -> State {
             name: "Demo TV — Google Cast".into(),
         };
         state.cast.prepare(Action::Open, None, 0.0, 0);
-        state.cast.finish(Reply::Scanned {
-            devices: Ok(if page == "cast-missing" {
-                Vec::new()
-            } else {
-                vec![device.clone()]
-            }),
-            helper_missing: page == "cast-missing",
-        });
-        if page == "cast-connected" {
+        if page != "cast-missing" {
+            state.cast.finish(Reply::Found(device.clone()));
+        }
+        state.cast.finish(Reply::Scanned(Ok(())));
+        if matches!(page, "cast-connected" | "cast-playing") {
             state.cast.prepare(
                 Action::Start(device.clone()),
                 state.watching.as_ref(),
@@ -302,9 +302,17 @@ pub(crate) fn fixture(page: &str) -> State {
             );
             state.cast.finish(Reply::Started {
                 device,
-                video: state.watching.as_ref().unwrap().id.clone(),
+                video: state.watching.as_ref().map(|video| video.id.clone()),
                 result: Ok(()),
             });
+            state.cast.finish(Reply::Playback(youtfast_cast::Playback {
+                video: state.watching.as_ref().map(|video| video.id.clone()),
+                playing: true,
+                position: Some(84.0),
+                volume: Some(35.0),
+                ..Default::default()
+            }));
+            state.cast.open = page == "cast-connected";
         }
     }
     if let Some(video) = state.watching.clone() {
@@ -348,11 +356,17 @@ impl eframe::App for Demo {
                 .pip_bridge
                 .sync(&self.state, Some(&self.status), synthetic);
         }
-        ui::frame(ui, &mut self.state, Some(&self.status), None, &mut actions);
+        let on_tv = self
+            .state
+            .cast
+            .status(self.state.watching.as_ref())
+            .cloned();
+        let status = on_tv.as_ref().unwrap_or(&self.status);
+        ui::frame(ui, &mut self.state, Some(status), None, &mut actions);
         for action in actions {
             match action {
                 Action::Cast(action) => {
-                    // Keep the demo entirely offline: no helper, discovery or
+                    // Keep the demo entirely offline: no discovery or
                     // YouTube request is ever started from this harness.
                     use youtfast_cast::{Device, Reply, Request};
                     if let Some(request) = self.state.cast.prepare(
@@ -383,17 +397,18 @@ impl eframe::App for Demo {
                                 host: std::net::Ipv4Addr::UNSPECIFIED.into(),
                                 name: "Demo TV — linked with a code".into(),
                             }])),
-                            Request::Scan => Reply::Scanned {
-                                devices: Ok(vec![Device {
+                            Request::Scan => {
+                                self.state.cast.finish(Reply::Found(Device {
                                     protocol: youtfast_cast::Protocol::GoogleCast,
                                     host: "192.168.1.20".parse().unwrap(),
                                     name: "Demo TV — Google Cast".into(),
-                                }]),
-                                helper_missing: false,
-                            },
-                            Request::Start { device, video, .. } => Reply::Started {
+                                }));
+                                Reply::Scanned(Ok(()))
+                            }
+                            Request::Queue { .. } => Reply::Queued(Ok(())),
+                            Request::Start { device, videos, .. } => Reply::Started {
                                 device,
-                                video,
+                                video: videos.into_iter().next(),
                                 result: Ok(()),
                             },
                             Request::Control { control, .. } => Reply::Controlled {

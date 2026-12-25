@@ -140,6 +140,8 @@ roxmltree = "0.21"
 # only when its own verifier asks.
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "query", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# Google Cast's channel to a TV. Already in the tree through reqwest.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 rustls-platform-verifier = "0.7"
 # Each target's native credential store provider for keyring-core.
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }

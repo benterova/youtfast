@@ -96,6 +96,31 @@ class EstablishedTests(unittest.TestCase):
             "tools/http_check.py ESTABLISHED with the client's new home"])
 
 
+class CastCertificateTests(unittest.TestCase):
+    CAST = """const PORT: u16 = 8009;
+impl ServerCertVerifier for SelfSigned {}
+fn f(host: IpAddr) {
+    if !local_address(host) { return; }
+    let c = b.with_safe_default_protocol_versions().dangerous().with_custom_certificate_verifier(v);
+}
+"""
+
+    def test_only_the_cast_channel_accepts_a_devices_own_certificate(self):
+        path = "crates/youtfast-cast/src/castv2.rs"
+        self.assertEqual(run(files={path: self.CAST}), [])
+        for other in (FEATURE, "crates/youtfast-cast/src/lounge.rs"):
+            self.assertEqual(len(run(files={other: self.CAST})), 2)
+
+    def test_the_cast_channel_stays_local_and_away_from_reqwest(self):
+        path = "crates/youtfast-cast/src/castv2.rs"
+        for change in (self.CAST.replace("if !local_address(host) { return; }", ""),
+                       self.CAST.replace("8009", "443"),
+                       self.CAST + "use reqwest::Url;\n",
+                       self.CAST + "fn g() { b.danger_accept_invalid_certs(true); }\n"):
+            with self.subTest(change=change[-60:]):
+                self.assertEqual(len(run(files={path: change})), 1)
+
+
 class ConstructionTests(unittest.TestCase):
     def test_new_clients_outside_the_transports_are_reported(self):
         for code in ("let c = reqwest::Client::new();",
