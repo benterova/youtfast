@@ -27,6 +27,12 @@ const ORIGIN: &str = "https://www.youtube.com";
 const REFERER: &str = "https://www.youtube.com/";
 /// Upper bound for one InnerTube HTTP request.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+/// How long an answer may take to begin before a question is asked again. YouTube begins within a second.
+/// A kept connection can be dead without either end knowing, after sleep or a change of network for example:
+/// what is sent on it is lost, and waiting longer does not help.
+const FIRST_TRY: Duration = Duration::from_secs(6);
+/// Upper bound of the second try, on a connection of its own.
+const SECOND_TRY: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuthError {
@@ -104,6 +110,8 @@ impl ContinuationEndpoint {
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
+    /// Opens a connection for each request. Asks again what got no answer.
+    anew: Option<reqwest::Client>,
     no_redirect: reqwest::Client,
     gate: RequestGate,
     user_authorization: Option<Arc<AtomicBool>>,
@@ -125,6 +133,7 @@ impl Client {
             .build()?;
         Ok(Self {
             http,
+            anew: None,
             no_redirect,
             gate,
             user_authorization: None,
@@ -134,7 +143,41 @@ impl Client {
     }
 
     pub fn default_client() -> Result<Self, Error> {
-        Self::new(super::http())
+        Self::live(RequestGate::default())
+    }
+
+    fn live(gate: RequestGate) -> Result<Self, Error> {
+        Self::with_gate(super::http(), gate)?.asking_again(super::http())
+    }
+
+    fn asking_again(mut self, builder: reqwest::ClientBuilder) -> Result<Self, Error> {
+        self.anew = Some(
+            builder
+                .pool_max_idle_per_host(0)
+                .timeout(SECOND_TRY)
+                .build()?,
+        );
+        Ok(self)
+    }
+
+    /// Sends a request that changes nothing at YouTube, and once more on a new connection if no answer begins.
+    async fn ask(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {
+        let Some(anew) = &self.anew else {
+            return Ok(request.send().await?);
+        };
+        let request = request.build()?;
+        let Some(again) = request.try_clone() else {
+            return Ok(self.http.execute(request).await?);
+        };
+        match tokio::time::timeout(FIRST_TRY, self.http.execute(request)).await {
+            Ok(Ok(response)) => return Ok(response),
+            Ok(Err(error)) if !(error.is_connect() || error.is_request()) => {
+                return Err(error.into());
+            }
+            Ok(Err(_)) => log::warn!("a request to YouTube failed; trying a new connection"),
+            Err(_) => log::warn!("YouTube did not answer; trying a new connection"),
+        }
+        Ok(anew.execute(again).await?)
     }
 
     pub fn gate(&self) -> &RequestGate {
@@ -150,7 +193,7 @@ impl Client {
 
     /// A new account session permanently shares this client's request gate.
     pub fn fresh_session(&self) -> Result<Self, Error> {
-        Self::with_gate(super::http(), self.gate.clone())
+        Self::live(self.gate.clone())
     }
 
     /// A signed-out client for the same load, sharing admission but no identity.
@@ -318,7 +361,13 @@ impl Client {
                 .header("X-Goog-AuthUser", "0");
         }
 
-        let value = read_json(req.json(&payload).send().await?, permit).await?;
+        let req = req.json(&payload);
+        let response = if matches!(endpoint, "search" | "browse" | "next" | "guide") {
+            self.ask(req).await?
+        } else {
+            req.send().await?
+        };
+        let value = read_json(response, permit).await?;
         if !authenticated
             && let Some(v) = value
                 .at("/responseContext/visitorData")
@@ -375,13 +424,12 @@ impl Client {
 
     pub(crate) async fn get(&self, url: &str) -> Result<(reqwest::Response, RequestPermit), Error> {
         let permit = self.begin_request()?;
-        let response = self
+        let request = self
             .http
             .get(url)
             .header("User-Agent", USER_AGENT)
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .send()
-            .await?;
+            .header("Accept-Language", "en-US,en;q=0.9");
+        let response = self.ask(request).await?;
         check_get(response, permit).await
     }
 

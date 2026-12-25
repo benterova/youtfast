@@ -435,6 +435,8 @@ fn scroll_to_footer_and_click(
         );
         output.textures_delta.clear();
     }
+    // A list whose end shows also asks by itself.
+    actions.retain(|action| *action != Action::PrefetchMore);
     assert_eq!(
         actions,
         [Action::LoadMore],

@@ -96,6 +96,7 @@ impl eframe::App for App {
         self.tablet_tick(ctx);
         self.prefetch_playlist();
         self.suggest_tick(ctx);
+        self.search_tick(ctx);
         self.device_sync_tick();
         // The volume, once it has stayed still for a moment.
         if self

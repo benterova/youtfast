@@ -207,6 +207,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Ac
                     if !spec.show_search_submit_button {
                         search = search.submit_icon(submit_label.as_ref());
                     }
+                    let usual = keep_focus(ui.ctx());
                     let (field, clicked_submit) = widgets::search_field_with_submit(
                         ui,
                         &palette,
@@ -215,6 +216,7 @@ pub(super) fn top_bar(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Ac
                         locale,
                         search,
                     );
+                    release_focus(ui.ctx(), usual);
                     if field.changed() {
                         state.suggestions.clear();
                         state.suggestion_cursor = None;
@@ -352,8 +354,44 @@ pub(super) fn search_submit_button(
     response.on_hover_text(hint)
 }
 
+fn list_id() -> egui::Id {
+    egui::Id::new("search-suggestions")
+}
+
+/// Call before the search field is drawn, and [`release_focus`] after it. A press on the open list of suggestions
+/// must not take the focus from the field: the list would close, and the on-screen keyboard with it, before the
+/// finger lifts, so the tap would reach nothing.
+pub(super) fn keep_focus(ctx: &egui::Context) -> egui::SurrenderFocusOn {
+    let shown = ctx
+        .data(|data| data.get_temp::<(u64, egui::Rect)>(list_id()))
+        .filter(|(frame, _)| frame + 1 >= ctx.cumulative_frame_nr())
+        .map(|(_, rect)| rect);
+    let on_list = shown.is_some_and(|rect| {
+        ctx.input(|input| {
+            let pointer = &input.pointer;
+            (pointer.any_down() || pointer.any_released())
+                && pointer
+                    .press_origin()
+                    .or(pointer.interact_pos())
+                    .is_some_and(|at| rect.contains(at))
+        })
+    });
+    ctx.options_mut(|options| {
+        let usual = options.input_options.surrender_focus_on;
+        if on_list {
+            options.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never;
+        }
+        usual
+    })
+}
+
+pub(super) fn release_focus(ctx: &egui::Context, usual: egui::SurrenderFocusOn) {
+    ctx.options_mut(|options| options.input_options.surrender_focus_on = usual);
+}
+
 /// YouTube's suggestions under the search field while it is focused; ↑/↓
-/// pick one for Enter, a click searches it.
+/// pick one for Enter, a click or a tap searches it. The list ends above the
+/// on-screen keyboard and scrolls when it has more.
 pub(super) fn suggestions(
     ui: &mut egui::Ui,
     state: &mut State,
@@ -361,39 +399,30 @@ pub(super) fn suggestions(
     field_rect: egui::Rect,
     actions: &mut Vec<Action>,
 ) {
-    let id = egui::Id::new("search-suggestions");
-    // A click on a row takes the focus from the field first; the list stays
-    // for that frame while the pointer is over it.
-    let hovered_last = ui
-        .ctx()
-        .data(|data| data.get_temp::<egui::Rect>(id))
-        .is_some_and(|rect| ui.rect_contains_pointer(rect));
-    if state.suggestions.is_empty() || state.query.trim().is_empty() {
+    if state.suggestions.is_empty() || state.query.trim().is_empty() || !field.has_focus() {
         return;
     }
-    if !field.has_focus() && !hovered_last {
-        return;
+    let (down, up) = ui.input(|input| {
+        (
+            input.key_pressed(Key::ArrowDown),
+            input.key_pressed(Key::ArrowUp),
+        )
+    });
+    let last = state.suggestions.len() - 1;
+    if down {
+        state.suggestion_cursor = Some(state.suggestion_cursor.map_or(0, |at| (at + 1).min(last)));
     }
-    if field.has_focus() {
-        let (down, up) = ui.input(|input| {
-            (
-                input.key_pressed(Key::ArrowDown),
-                input.key_pressed(Key::ArrowUp),
-            )
-        });
-        let last = state.suggestions.len() - 1;
-        if down {
-            state.suggestion_cursor =
-                Some(state.suggestion_cursor.map_or(0, |at| (at + 1).min(last)));
-        }
-        if up {
-            state.suggestion_cursor = state.suggestion_cursor.and_then(|at| at.checked_sub(1));
-        }
+    if up {
+        state.suggestion_cursor = state.suggestion_cursor.and_then(|at| at.checked_sub(1));
     }
     let palette = state.palette;
-    let area = egui::Area::new(id.with("area"))
+    let top = field_rect.bottom() + 4.0;
+    // The frame's margins and a gap below it.
+    let room = (ui.ctx().content_rect().bottom() - top - 12.0 - 6.0).max(60.0);
+    let mut chosen = None;
+    let area = egui::Area::new(list_id().with("area"))
         .order(egui::Order::Foreground)
-        .fixed_pos(field_rect.left_bottom() + vec2(0.0, 4.0))
+        .fixed_pos(egui::pos2(field_rect.left(), top))
         .show(ui.ctx(), |ui| {
             Frame::new()
                 .fill(palette.overlay)
@@ -405,51 +434,67 @@ pub(super) fn suggestions(
                     let row_width = (field_rect.width() - 12.0).max(40.0);
                     ui.set_width(row_width);
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    for (index, text) in state.suggestions.iter().enumerate() {
-                        let (rect, response) = ui.allocate_exact_size(
-                            vec2(row_width, tablet::target(ui.ctx(), 34.0)),
-                            Sense::click(),
-                        );
-                        let selected = state.suggestion_cursor == Some(index);
-                        let hover = widgets::hover_fade(ui, &response);
-                        if selected || hover > 0.0 {
-                            let fill = if selected {
-                                palette.surface_active
-                            } else {
-                                palette.surface_hover.gamma_multiply(hover)
-                            };
-                            ui.painter().rect_filled(
-                                rect,
-                                CornerRadius::same(theme::RADIUS_SMALL + 2),
-                                fill,
-                            );
-                        }
-                        let icon = egui::Rect::from_center_size(
-                            egui::pos2(rect.left() + 14.0, rect.center().y),
-                            vec2(14.0, 14.0),
-                        );
-                        Icon::Search
-                            .image(widgets::mix(palette.secondary, palette.text, hover), 14.0)
-                            .paint_at(ui, icon);
-                        ui.painter().text(
-                            egui::pos2(rect.left() + 34.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            text,
-                            theme::regular(14.0),
-                            palette.text,
-                        );
-                        if response
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            actions.push(Action::Search(text.clone()));
-                        }
-                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt(&state.query)
+                        .max_height(room)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (index, text) in state.suggestions.iter().enumerate() {
+                                let (rect, response) = ui.allocate_exact_size(
+                                    vec2(row_width, tablet::target(ui.ctx(), 34.0)),
+                                    Sense::click(),
+                                );
+                                let selected = state.suggestion_cursor == Some(index);
+                                let hover = widgets::hover_fade(ui, &response);
+                                if selected || hover > 0.0 {
+                                    let fill = if selected {
+                                        palette.surface_active
+                                    } else {
+                                        palette.surface_hover.gamma_multiply(hover)
+                                    };
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        CornerRadius::same(theme::RADIUS_SMALL + 2),
+                                        fill,
+                                    );
+                                }
+                                let icon = egui::Rect::from_center_size(
+                                    egui::pos2(rect.left() + 14.0, rect.center().y),
+                                    vec2(14.0, 14.0),
+                                );
+                                Icon::Search
+                                    .image(
+                                        widgets::mix(palette.secondary, palette.text, hover),
+                                        14.0,
+                                    )
+                                    .paint_at(ui, icon);
+                                ui.painter().text(
+                                    egui::pos2(rect.left() + 34.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    text,
+                                    theme::regular(14.0),
+                                    palette.text,
+                                );
+                                if response
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    chosen = Some(text.clone());
+                                }
+                            }
+                        });
                 });
         });
+    let frame = ui.ctx().cumulative_frame_nr();
     ui.ctx()
-        .data_mut(|data| data.insert_temp(id, area.response.rect));
-    if let Some(Action::Search(text)) = actions.last() {
-        state.query.clone_from(text);
+        .data_mut(|data| data.insert_temp(list_id(), (frame, area.response.rect)));
+    if let Some(text) = chosen {
+        state.tablet.more = false;
+        state.query.clone_from(&text);
+        state.suggestions.clear();
+        state.suggestion_cursor = None;
+        // The keyboard goes away with the focus.
+        field.surrender_focus();
+        actions.push(Action::Search(text));
     }
 }

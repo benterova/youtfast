@@ -55,8 +55,11 @@ pub type RssCache = std::sync::Mutex<HashMap<String, (i64, Vec<Video>)>>;
 /// Builds the InnerTube client. Session cookies live only in memory and are
 /// never persisted to disk by this client.
 pub fn client() -> Result<Client, Error> {
-    Client::new(http())
+    Client::default_client()
 }
+
+/// How long a connection may take to open.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// The HTTP client under InnerTube. Certificates are checked by the
 /// operating system's verifier rather than against its roots read once: a
@@ -66,8 +69,9 @@ pub fn client() -> Result<Client, Error> {
 /// reqwest's own (the native roots) is kept.
 pub fn http() -> reqwest::ClientBuilder {
     let default_redirects = reqwest::redirect::Policy::default();
-    let builder =
-        reqwest::ClientBuilder::new().redirect(reqwest::redirect::Policy::custom(move |attempt| {
+    let builder = reqwest::ClientBuilder::new()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if client::is_sorry(attempt.url()) {
                 attempt.stop()
             } else {

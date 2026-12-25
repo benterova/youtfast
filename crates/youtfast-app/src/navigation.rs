@@ -116,7 +116,13 @@ impl Location {
         }
         s.view = self.view;
         s.page = self.page;
-        s.query = self.query;
+        // The field shows what the results are for, not what was typed before leaving them.
+        s.query = if self.view == View::Results {
+            self.search_query.clone()
+        } else {
+            self.query
+        };
+        s.suggestions.clear();
         s.search_query = self.search_query;
         s.search_options = self.search_options;
         s.results = settled(self.results);
@@ -684,6 +690,21 @@ mod tests {
             transcript: Ok(Vec::new()),
         });
         assert!(!s.extras_need_request());
+    }
+    #[test]
+    fn returning_to_results_puts_their_words_back_in_the_field() {
+        let mut s = State {
+            view: View::Results,
+            search_query: "house".into(),
+            // Typed for the next search, before the results were left.
+            query: "house cat".into(),
+            ..State::default()
+        };
+        let results = Location::capture(&s);
+        s.search_query = "house cat".into();
+        results.restore(&mut s);
+        assert_eq!(s.query, "house");
+        assert_eq!(s.search_query, "house");
     }
     #[test]
     fn returning_to_a_channel_restores_its_identity_without_rolling_back_library() {

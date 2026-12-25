@@ -311,11 +311,9 @@ pub fn show(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             Listing::Idle => {}
             Listing::Loading => loading(ui, state, "results"),
             Listing::Failed(error) => failed(ui, state, error, actions),
-            Listing::Ready(videos) if videos.is_empty() => nothing(
-                ui,
-                state,
-                tr(locale, "Search for a video, channel or playlist").as_ref(),
-            ),
+            Listing::Ready(videos) if videos.is_empty() => {
+                nothing(ui, state, tr(locale, "No results").as_ref())
+            }
             Listing::Ready(videos) => rows(ui, state, videos, true, true, actions),
         }
     });
@@ -383,13 +381,7 @@ fn rows<'a>(
             },
         );
         if more {
-            widgets::more_row(
-                ui,
-                state,
-                &state.results_more_state,
-                state.results_more.is_some(),
-                actions,
-            );
+            more_results(ui, state, actions);
         }
     };
     // Up next and Related share the watch page's own scroll offset.
@@ -399,6 +391,20 @@ fn rows<'a>(
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, draw);
+    }
+}
+
+/// The end of a list of search results: as soon as it shows, the next page is asked for. After a failure only the
+/// button asks.
+pub fn more_results(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    let end = egui::Rect::from_min_size(ui.next_widget_position(), vec2(1.0, 1.0));
+    let more = state.results_more.is_some();
+    widgets::more_row(ui, state, &state.results_more_state, more, actions);
+    if more
+        && matches!(state.results_more_state, youtfast_core::model::Fetch::Idle)
+        && ui.is_rect_visible(end)
+    {
+        actions.push(Action::PrefetchMore);
     }
 }
 

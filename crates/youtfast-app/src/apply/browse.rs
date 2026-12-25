@@ -22,18 +22,24 @@ impl App {
         self.state.palette_cursor = 0;
     }
 
+    /// An opened link leaves the search field: what is typed next is a search of its own, not more of the link.
+    fn forget_link(&mut self) {
+        self.state.suggestions.clear();
+        self.state.query.clear();
+    }
+
     pub(super) fn submit_search(&mut self, ctx: &egui::Context, text: &str) -> ControlFlow<()> {
         let text = text.trim();
         if text.is_empty() {
             return ControlFlow::Break(());
         }
         if let Some(id) = youtfast_core::links::video_id_from_link(text) {
-            self.state.suggestions.clear();
+            self.forget_link();
             self.open(Video::from_id(id));
             return ControlFlow::Break(());
         }
         if let Some(channel) = youtfast_core::links::channel_from_link(text) {
-            self.state.suggestions.clear();
+            self.forget_link();
             self.open_page(ctx, View::Channel, Page::Channel(channel));
             return ControlFlow::Break(());
         }

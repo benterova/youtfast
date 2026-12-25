@@ -147,6 +147,8 @@ pub struct App {
     /// field last changed: they are asked once typing pauses.
     suggested: String,
     query_changed: Option<(String, Instant)>,
+    /// The search on its way (its generation, and whether it is for more rows), and since when.
+    search_since: Option<((u64, bool), Instant)>,
     /// The kept captions language still has to be picked for the video
     /// loaded.
     captions_pending: bool,

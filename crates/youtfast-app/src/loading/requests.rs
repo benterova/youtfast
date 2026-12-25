@@ -6,6 +6,10 @@ use super::{
     Request, Slot, Source, Video, View, innertube, util,
 };
 
+/// How long a search may show as loading. The backend gives up sooner and says why; this is for an answer that never
+/// comes at all.
+const SEARCH_LIMIT: Duration = Duration::from_secs(30);
+
 /// After how many seconds the account's history is read again for where videos were left.
 const HISTORY_AGE: i64 = 300;
 
@@ -14,6 +18,35 @@ impl App {
     /// sign-in), otherwise only what is not there yet or failed.
     pub(crate) fn load(&mut self, view: View, force: bool) {
         self.load_with_intent(view, force, false);
+    }
+
+    /// Ends a search that has been loading too long, so that Retry shows. An answer that comes later still counts.
+    pub(crate) fn search_tick(&mut self, ctx: &egui::Context) {
+        let Some(more) = self.state.search_waits() else {
+            self.search_since = None;
+            return;
+        };
+        let search = (
+            self.generations.get(&Slot::Search).copied().unwrap_or(0),
+            more,
+        );
+        let since = match self.search_since {
+            Some((known, since)) if known == search => since,
+            _ => {
+                let now = Instant::now();
+                self.search_since = Some((search, now));
+                now
+            }
+        };
+        match SEARCH_LIMIT.checked_sub(since.elapsed()) {
+            Some(left) if !left.is_zero() => ctx.request_repaint_after(left),
+            _ => {
+                log::warn!("loading Search failed: no answer from the backend");
+                self.search_since = None;
+                self.state
+                    .fill_search(Err("The request timed out. Retry.".into()));
+            }
+        }
     }
 
     pub(crate) fn load_explicitly(&mut self, view: View) {

@@ -26,6 +26,15 @@ impl State {
         self.results_more_state = Fetch::Idle;
     }
 
+    /// Whether the page shows a search as on its way: `Some(true)` for more rows of one.
+    fn search_waits(&self) -> Option<bool> {
+        let first = matches!(self.results, Listing::Loading)
+            || matches!(self.results_channels, Listing::Loading)
+            || matches!(self.results_playlists, Listing::Loading);
+        let more = matches!(self.results_more_state, Fetch::Loading);
+        (first || more).then_some(!first)
+    }
+
     fn search_continuation(&self) -> Option<(Slot, Request)> {
         self.results_more
             .clone()

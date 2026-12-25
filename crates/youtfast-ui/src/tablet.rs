@@ -477,6 +477,7 @@ fn top_bar(ui: &mut Ui, state: &mut State, wide: bool, actions: &mut Vec<Action>
                 let hint = tr(locale, "Search or paste a link");
                 let search =
                     widgets::SearchField::new(command_line_id(), width).submit_icon(&submit);
+                let usual = topbar::keep_focus(ui.ctx());
                 let (field, submitted) = widgets::search_field_with_submit(
                     ui,
                     &palette,
@@ -485,6 +486,7 @@ fn top_bar(ui: &mut Ui, state: &mut State, wide: bool, actions: &mut Vec<Action>
                     locale,
                     search,
                 );
+                topbar::release_focus(ui.ctx(), usual);
                 if field.changed() {
                     state.suggestions.clear();
                     state.suggestion_cursor = None;

@@ -205,3 +205,41 @@ fn extracts_sapisid_or_secure_3papisid() {
     );
     assert_eq!(extract_sapisid("PREF=f6=400"), None);
 }
+
+/// A connection that YouTube once answered on goes silent, as after the tablet's sleep.
+#[tokio::test]
+async fn a_question_lost_on_a_dead_connection_is_asked_again_on_a_new_one() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = opened.clone();
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                    .await;
+                // Every later question on this connection is read and never answered.
+                while stream.read(&mut request).await.is_ok_and(|n| n > 0) {}
+            });
+        }
+    });
+    let builder = || super::super::http().no_proxy();
+    let rp = Client::with_gate(builder(), RequestGate::default())
+        .unwrap()
+        .asking_again(builder())
+        .unwrap();
+    let url = format!("http://{addr}/");
+    assert_eq!(rp.get_text(&url).await.unwrap(), "{}");
+    let start = std::time::Instant::now();
+    let answer = tokio::time::timeout(Duration::from_secs(12), rp.get_text(&url)).await;
+    assert_eq!(answer.expect("an answer in time").unwrap(), "{}");
+    assert!(start.elapsed() < FIRST_TRY + Duration::from_secs(2));
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
+    server.abort();
+}

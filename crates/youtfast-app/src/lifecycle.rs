@@ -139,6 +139,7 @@ impl App {
             volume_changed: None,
             suggested: String::new(),
             query_changed: None,
+            search_since: None,
             captions_pending: false,
             speed_manual: false,
             applied_speed_live: false,

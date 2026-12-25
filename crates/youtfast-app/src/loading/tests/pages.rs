@@ -554,3 +554,29 @@ fn a_continuation_page_splits_shorts_and_skips_repeats() {
         ["b"]
     );
 }
+
+#[test]
+fn a_search_shows_as_waiting_until_it_is_answered_or_fails() {
+    let mut state = State {
+        search_query: "garden".into(),
+        ..Default::default()
+    };
+    assert_eq!(state.search_waits(), None);
+    state.start_search();
+    assert_eq!(state.search_waits(), Some(false));
+    state.fill_search(Err("The request timed out. Retry.".into()));
+    assert_eq!(state.search_waits(), None);
+    assert!(matches!(state.results, Listing::Failed(_)));
+    // An answer that was only late replaces the failure.
+    state.fill_search(Ok(Payload::Search {
+        items: search_items(innertube::SearchKind::Videos, "aaaaaaaaaaa"),
+        channel_meta: Vec::new(),
+        more: None,
+    }));
+    assert_eq!(search_ids(&state), ["aaaaaaaaaaa"]);
+    state.results_more_state = Fetch::Loading;
+    assert_eq!(state.search_waits(), Some(true));
+    state.fill_search(Err("The request timed out. Retry.".into()));
+    assert_eq!(state.search_waits(), None);
+    assert_eq!(search_ids(&state), ["aaaaaaaaaaa"], "the rows stay");
+}
