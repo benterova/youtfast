@@ -782,3 +782,125 @@ fn a_video_that_does_not_reach_the_tv_comes_back_with_a_message() {
     assert!(matches!(back, Some(Outcome::Back { position, .. }) if position >= 50.0));
     assert!(state.can_retry() && state.open);
 }
+
+/// Connected without a video of this device, with the TV showing `playback`.
+fn joined(playback: Playback) -> (State, Option<Outcome>) {
+    let mut state = ready();
+    state.prepare(Action::Start(device()), None, 0.0, 7);
+    state.finish(Reply::Started {
+        attempt: 1,
+        device: device(),
+        video: None,
+        result: Ok(()),
+    });
+    let outcome = state.finish(Reply::Playback(playback));
+    (state, outcome)
+}
+
+#[test]
+fn closing_the_mini_player_stops_what_was_sent_from_here() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 0.0);
+    state.list = vec![video.id.clone(), "second_one_".into()];
+    let request = state.end(&video, 33.0);
+    assert!(matches!(
+        request,
+        Some(Request::End { videos, .. }) if videos == [video.id.clone(), "second_one_".into()]
+    ));
+    assert!(state.session.is_none() && !state.busy());
+    let ended = state.ended.as_ref().unwrap();
+    assert!(ended.stopped);
+    assert_eq!(ended.position, 33.0);
+    assert_eq!(ended.notice().1, "Undo");
+    assert!(state.end(&video, 33.0).is_none(), "nothing on a TV now");
+}
+
+#[test]
+fn closing_the_mini_player_stops_a_video_still_on_its_way() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = ready();
+    state.prepare(Action::Start(device()), Some(&video), 5.0, 1);
+    assert!(matches!(
+        state.end(&video, 5.0),
+        Some(Request::End { videos, .. }) if videos == [video.id.clone()]
+    ));
+    assert!(!state.starting());
+}
+
+#[test]
+fn closing_the_mini_player_leaves_a_video_from_elsewhere_playing() {
+    let (mut state, outcome) = joined(plays("other_video"));
+    assert_eq!(outcome, Some(Outcome::Follow("other_video".into())));
+    let video = Video::from_id("other_video".into());
+    let session = state.session.as_mut().unwrap();
+    session.show(Some(video.clone()), 0.0, Instant::now());
+    assert!(!session.ours);
+    assert!(matches!(state.end(&video, 1.0), Some(Request::Disconnect)));
+    assert_eq!(state.ended.as_ref().unwrap().notice().1, "Stop on TV");
+}
+
+#[test]
+fn what_another_remote_chose_is_no_longer_from_here() {
+    let video = Video::from_id("abcdefghijk".into());
+    for (next, others, ours) in [
+        ("second_one_", true, true),
+        ("third_video", false, true),
+        ("third_video", true, false),
+    ] {
+        let mut state = connected(&video, 0.0);
+        state.list = vec![video.id.clone(), "second_one_".into()];
+        let outcome = state.finish(Reply::Playback(Playback {
+            others,
+            ..plays(next)
+        }));
+        assert_eq!(outcome, Some(Outcome::Follow(next.into())));
+        assert_eq!(state.session.unwrap().ours, ours, "{next} {others}");
+    }
+}
+
+#[test]
+fn a_tv_joined_without_a_video_says_what_it_shows_once() {
+    let (mut state, outcome) = joined(Playback {
+        nothing: true,
+        ..Playback::default()
+    });
+    assert_eq!(outcome, None);
+    assert!(state.tell().unwrap().contains("shows no video"));
+    assert_eq!(state.tell(), None);
+
+    let mut state = ready();
+    state.prepare(Action::Start(device()), None, 0.0, 7);
+    state.finish(Reply::Step {
+        attempt: 1,
+        step: Step::NotOpen,
+    });
+    state.finish(Reply::Started {
+        attempt: 1,
+        device: device(),
+        video: None,
+        result: Ok(()),
+    });
+    assert!(state.tell().unwrap().contains("not open"));
+}
+
+#[test]
+fn a_tv_whose_video_ended_shows_it_as_stopped_and_not_between_two_videos() {
+    let video = Video::from_id("abcdefghijk".into());
+    let mut state = connected(&video, 10.0);
+    let session = state.session.as_mut().unwrap();
+    let now = Instant::now();
+    let nothing = Playback {
+        nothing: true,
+        ..Playback::default()
+    };
+    session.hear(&nothing, now);
+    session.hear(&nothing, now + Duration::from_secs(2));
+    session.tick(now + Duration::from_secs(2));
+    assert!(!session.stopped && session.ticks());
+    session.hear(&plays(&video.id), now + Duration::from_secs(2));
+    session.tick(now + Duration::from_secs(20));
+    assert!(!session.stopped);
+    session.hear(&nothing, now + Duration::from_secs(20));
+    session.tick(now + Duration::from_secs(24));
+    assert!(session.stopped && session.status.paused);
+}

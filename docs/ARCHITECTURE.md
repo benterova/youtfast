@@ -571,6 +571,12 @@ decoded or downloaded. `Mpv::let_go` then does what was asked for last: the vide
 goes on after a start that failed or was cancelled, and stays paused after a TV
 that played.
 
+A start without videos joins the TV (`connect::join`): nothing is opened, and the
+first news of the TV makes the app follow its video. `App::joins` decides when that
+happens. `Session::ours` tells whether the video came from here; closing the mini
+player then sends `Request::End`, which runs beside the worker's other requests,
+connects anew if need be and checks that the TV stopped.
+
 The lock screen, sleep and a hidden window never change what the TV does. COSMIC's
 lock screen sends an MPRIS `Pause` to every player without an album, which it takes
 for a video nobody sees, so `now_playing` publishes the TV's name as the album while

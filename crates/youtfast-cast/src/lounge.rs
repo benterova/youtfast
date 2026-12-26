@@ -49,6 +49,12 @@ struct Status {
     returned: bool,
     /// It came back with nothing to play: its app was started anew.
     empty: bool,
+    /// The TV said that no video is open.
+    nothing: bool,
+    /// The other remote controls in the session, by their identifiers.
+    others: Vec<String>,
+    /// What the TV plays in order, as far as it says.
+    list: Vec<String>,
 }
 
 impl Status {
@@ -331,6 +337,7 @@ impl Session {
             volume: self.status.volume,
             screen: self.status.screen,
             left: self.status.left,
+            others: std::mem::take(&mut self.status.others),
             ..Status::default()
         };
         self.send_again = false;
@@ -365,6 +372,61 @@ impl Session {
 
     pub async fn ask_volume(&mut self) -> Result<(), Error> {
         self.command("getVolume", &[]).await
+    }
+
+    /// Asks what the TV shows after joining it, and tells it in any case: a TV
+    /// that is not there does not answer.
+    pub(super) async fn look(&mut self) -> Result<(), Error> {
+        self.ask().await?;
+        self.status.news = true;
+        Ok(())
+    }
+
+    /// Stops the TV if it plays one of `videos`; anything else is somebody
+    /// else's by now. Returns whether the TV was heard to have stopped.
+    pub(super) async fn finish(&mut self, videos: &[String]) -> Result<bool, Error> {
+        let ours = |status: &Status| {
+            let playing = status.video.as_ref();
+            playing.is_some_and(|video| videos.contains(video))
+        };
+        let just_sent = self.sent.take().is_some();
+        let known = just_sent || self.healthy() && ours(&self.status);
+        // At once on the connection there is. If that is dead, what the TV
+        // plays may be old, so it is asked first on the new one.
+        let told = known
+            && match self.send("stopVideo", &[]).await {
+                Err(Error::YouTubePaused) => return Err(Error::YouTubePaused),
+                result => result.is_ok(),
+            };
+        if !told {
+            self.renew_client();
+            self.hear_anew(Duration::from_secs(5)).await?;
+            if !ours(&self.status) && !just_sent {
+                return Ok(true);
+            }
+            self.command("stopVideo", &[]).await?;
+        }
+        for _ in 0..4 {
+            self.hear_anew(Duration::from_secs(1)).await?;
+            let plays = matches!(self.status.state, Some(1 | 3 | 1081));
+            if self.status.nothing || self.status.video.is_some() && !plays {
+                return Ok(true);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Ok(false)
+    }
+
+    /// What the TV shows now, not what it said before.
+    async fn hear_anew(&mut self, wait: Duration) -> Result<(), Error> {
+        self.status.video = None;
+        self.status.state = None;
+        self.status.nothing = false;
+        self.command("getNowPlaying", &[]).await?;
+        let heard = |status: &Status| status.nothing || status.video.is_some();
+        tokio::time::timeout(wait, self.wait(3, heard))
+            .await
+            .unwrap_or(Ok(()))
     }
 
     /// Ends this device's part in the session. The TV plays on.
@@ -509,8 +571,12 @@ impl Session {
             position: status.seconds.filter(|_| moved),
             duration: status.duration,
             volume: status.volume,
-            ad: status.ad,
+            ad: status.ad || status.state == Some(1081),
             lost: self.lost,
+            nothing: status.nothing,
+            closed: status.screen == Some(false) && status.left.is_none(),
+            others: !status.others.is_empty(),
+            list: status.list.clone(),
         })
     }
 
@@ -654,9 +720,15 @@ impl Session {
                         if name == "nowPlaying" {
                             self.status.empty = self.status.returned && video.is_none();
                             self.status.returned = false;
+                            self.status.nothing = video.is_none();
+                            if video.is_none() {
+                                self.status.video = None;
+                                self.status.state = None;
+                            }
                         }
                         if let Some(video) = video {
                             self.present(true);
+                            self.status.nothing = false;
                             if self
                                 .sent
                                 .as_ref()
@@ -682,6 +754,11 @@ impl Session {
                         if let Some(duration) = number(&data["duration"]).filter(|v| *v > 0.0) {
                             self.status.duration = Some(duration);
                         }
+                        self.heard_list(data);
+                    }
+                    "playlistModified" => {
+                        self.heard_list(data);
+                        self.status.news = true;
                     }
                     "adPlaying" | "onAdStateChange" => {
                         self.status.news = true;
@@ -701,6 +778,22 @@ impl Session {
                         if let Some(present) = screen_listed(&data["devices"]) {
                             self.present(present);
                         }
+                        let others = others(&data["devices"], &self.id);
+                        self.status.news |= others != self.status.others;
+                        self.status.others = others;
+                    }
+                    "remoteConnected" => {
+                        if let Some(id) = other(data, &self.id)
+                            && !self.status.others.contains(&id)
+                        {
+                            self.status.others.push(id);
+                            self.status.news = true;
+                        }
+                    }
+                    "remoteDisconnected" => {
+                        let gone = data["id"].as_str().unwrap_or_default();
+                        self.status.others.retain(|id| id != gone);
+                        self.status.news = true;
                     }
                     "loungeScreenConnected" => self.present(true),
                     "loungeScreenDisconnected" => {
@@ -714,6 +807,15 @@ impl Session {
         Ok(())
     }
 
+    /// The TV's list, if it is told whole.
+    fn heard_list(&mut self, data: &Value) {
+        let Some(list) = data["videoIds"].as_str() else {
+            return;
+        };
+        let list = list.split(',').filter(|id| super::video_id(id));
+        self.status.list = list.take(200).map(str::to_owned).collect();
+    }
+
     fn present(&mut self, present: bool) {
         let joined = present && self.status.screen.replace(present) == Some(false);
         if !present {
@@ -724,6 +826,9 @@ impl Session {
             self.send_again = true;
         } else if self.status.left.is_some() {
             self.status.returned = true;
+            self.ask_first = true;
+        } else if joined {
+            // YouTube was opened on a TV that is only watched.
             self.ask_first = true;
         }
         self.status.left = None;
@@ -740,6 +845,22 @@ fn screen_listed(devices: &Value) -> Option<bool> {
             .iter()
             .any(|device| device["type"] == "LOUNGE_SCREEN"),
     )
+}
+
+/// The other remote controls among the devices of a session. A remote of this
+/// app counts as this one: an earlier run that was killed stays listed.
+fn others(devices: &Value, own: &str) -> Vec<String> {
+    let parsed: Option<Value> = devices
+        .as_str()
+        .and_then(|text| serde_json::from_str(text).ok());
+    let devices = parsed.as_ref().and_then(Value::as_array);
+    let devices = devices.into_iter().flatten();
+    devices.filter_map(|device| other(device, own)).collect()
+}
+
+fn other(device: &Value, own: &str) -> Option<String> {
+    let id = device["id"].as_str().filter(|id| *id != own)?;
+    (device["type"] == "REMOTE_CONTROL" && device["name"] != "YouTFast").then(|| id.to_owned())
 }
 
 /// Exchanges the code shown under the TV's "Link with TV code" for its screen

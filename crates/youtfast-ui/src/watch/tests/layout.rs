@@ -120,7 +120,10 @@ fn theater_keeps_the_channel_row_above_the_fold_and_the_up_next_sidebar() {
     let ctx = egui::Context::default();
     theme::install_fonts(&ctx);
     let related = Video::from_id("bbbbbbbbbbb".to_owned());
-    let next = Video::from_id("ccccccccccc".to_owned());
+    let next = Video {
+        title: "Demo".to_owned(),
+        ..Video::from_id("ccccccccccc".to_owned())
+    };
     let mut state = State {
         view: youtfast_core::model::View::Watch,
         watching: Some(Video::from_id("aaaaaaaaaaa".to_owned())),

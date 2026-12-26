@@ -3,6 +3,8 @@
 //! on, the player on this device is held silent; once the TV has the video,
 //! nothing is loaded here. It gets the TV's position back afterwards, paused.
 //! Only a start that failed or was cancelled lets it go on as it was.
+//! Connecting without a video in view changes nothing on the TV: its video is
+//! taken over here. Closing the mini player ends the video on the TV too.
 
 use std::sync::{
     Arc,
@@ -16,6 +18,8 @@ use youtfast_core::model::{Segment, SegmentAction, SponsorBehavior, SponsorCateg
 use youtfast_mpv::Status;
 use youtfast_storage::settings::LinkedTv;
 
+mod company;
+
 /// Videos sent along with the one to play, so that the TV goes on by itself
 /// while this device sleeps.
 const AFTER: usize = 25;
@@ -23,6 +27,9 @@ const AFTER: usize = 25;
 const SETTLE: Duration = Duration::from_secs(2);
 /// And before it switched to a video just sent, which can take an ad.
 const SWITCH: Duration = Duration::from_secs(20);
+/// A TV without a video for this long stopped it. Between two videos it can
+/// have none for a moment.
+const NOTHING: Duration = Duration::from_secs(3);
 /// How far the clock on the wall gets ahead of the running time before this
 /// device counts as having slept.
 const SLEPT: Duration = Duration::from_secs(5);
@@ -50,6 +57,12 @@ pub struct State {
     /// The TV of the last start until it worked, for another try.
     tried: Option<Device>,
     local_handoff: Option<u64>,
+    /// The videos sent to the TV in use, which are this device's to stop.
+    list: Vec<String>,
+    /// The TV whose video ended with the mini player, for the notice about it.
+    pub ended: Option<Ended>,
+    /// Connecting now only takes over what the TV plays.
+    pub joins: bool,
     /// The next video opened is the one the TV already plays.
     following: bool,
     sponsor_pending: Option<PendingSponsorCheck>,
@@ -66,6 +79,26 @@ struct PendingSponsorCheck {
     requested_at: Instant,
 }
 
+/// What the mini player that was closed showed.
+pub struct Ended {
+    pub device: Device,
+    pub video: String,
+    pub position: f64,
+    /// It was sent from here and is being stopped. Otherwise the TV plays on.
+    pub stopped: bool,
+}
+
+impl Ended {
+    /// The notice about it, and what its button says.
+    pub fn notice(&self) -> (&'static str, &'static str) {
+        if self.stopped {
+            ("Stopped on the TV.", "Undo")
+        } else {
+            ("Disconnected. The TV plays on.", "Stop on TV")
+        }
+    }
+}
+
 pub struct Session {
     pub device: Device,
     /// Nothing yet on a TV joined without a video.
@@ -74,6 +107,23 @@ pub struct Session {
     pub confirmed: bool,
     /// The connection is being made again. The TV plays on.
     pub lost: bool,
+    /// YouTube is not open on the TV. A video opened here opens it.
+    pub closed: bool,
+    /// YouTube is open there without a video.
+    pub nothing: bool,
+    /// The TV no longer has the video shown; playing it sends it again.
+    pub stopped: bool,
+    /// The video came from this device, and nobody else changed it since.
+    pub ours: bool,
+    others: bool,
+    nothing_since: Option<Instant>,
+    /// The local playback there was when the TV was joined without a video. A
+    /// later one is for the TV.
+    joined: Option<u64>,
+    /// The user was told what a TV joined without a video shows.
+    told: bool,
+    /// What the TV said about a video it changed to, until that is open here.
+    heard: Option<Playback>,
     /// When the video was sent.
     sent: Instant,
     /// The TV's playback in the terms of the player here, for its controls.
@@ -89,9 +139,18 @@ impl Session {
     fn new(device: Device, video: Option<Video>, seconds: f64, now: Instant) -> Self {
         let mut session = Self {
             device,
+            ours: video.is_some(),
             video: None,
             confirmed: false,
             lost: false,
+            closed: false,
+            nothing: false,
+            stopped: false,
+            others: false,
+            nothing_since: None,
+            joined: None,
+            told: false,
+            heard: None,
             sent: now,
             status: Status {
                 volume: 50.0,
@@ -111,6 +170,8 @@ impl Session {
     /// Another video is on its way to the TV.
     fn show(&mut self, video: Option<Video>, seconds: f64, now: Instant) {
         self.confirmed = false;
+        (self.closed, self.nothing, self.stopped) = (false, false, false);
+        self.nothing_since = None;
         self.sent = now;
         self.status.title = video.as_ref().map(|video| video.title.clone());
         self.status.duration = video
@@ -149,12 +210,30 @@ impl Session {
             };
         }
         self.at = now;
+        if !self.stopped && self.nothing_since.is_some_and(|at| now >= at + NOTHING) {
+            self.stopped = true;
+            self.status.paused = true;
+            self.status.buffering = false;
+        }
+    }
+
+    /// Whether [`Self::tick`] changes something soon.
+    fn ticks(&self) -> bool {
+        self.moves() || !self.confirmed || self.nothing_since.is_some() && !self.stopped
     }
 
     /// Takes in what the TV said. Returns the video it changed to by itself.
     fn hear(&mut self, playback: &Playback, now: Instant) -> Option<String> {
         self.tick(now);
         self.lost = playback.lost;
+        self.others = playback.others;
+        self.closed = playback.closed;
+        self.nothing = playback.nothing;
+        if !playback.nothing {
+            self.nothing_since = None;
+        } else if self.confirmed {
+            self.nothing_since.get_or_insert(now);
+        }
         if let Some(volume) = playback.volume
             && self.volume_from.is_none_or(|from| now >= from)
         {
@@ -166,8 +245,10 @@ impl Session {
             if self.switch_until.is_some_and(|until| now < until) {
                 return None;
             }
+            self.heard = Some(playback.clone());
             return Some(video.clone());
         }
+        self.stopped = false;
         if playback.playing {
             self.confirmed = true;
             self.switch_until = None;
@@ -242,6 +323,7 @@ pub enum Outcome {
 enum Pending {
     Find,
     Start {
+        device: Device,
         video: Option<Box<Video>>,
         seconds: f64,
         generation: u64,
@@ -463,6 +545,7 @@ impl State {
                 self.sponsor_segments.clear();
                 self.sponsor_skipped.clear();
                 self.pending = Some(Pending::Start {
+                    device: device.clone(),
                     video: watching.cloned().map(Box::new),
                     seconds,
                     generation,
@@ -532,9 +615,11 @@ impl State {
             seconds.max(0.0).floor()
         };
         session.show(Some(video.clone()), seconds, Instant::now());
+        session.ours = true;
         self.error = None;
         let mut videos = vec![video.id.clone()];
         videos.extend(after);
+        self.list = videos.clone();
         self.attempt += 1;
         Some(Request::Start {
             attempt: self.attempt,
@@ -652,7 +737,11 @@ impl State {
             } => return self.started(device, id, result, now),
             Reply::Playback(playback) => {
                 let session = self.session.as_mut()?;
-                return session.hear(&playback, now).map(Outcome::Follow);
+                let next = session.hear(&playback, now)?;
+                // What the TV went on to by itself is still from here. Another
+                // remote control may have chosen anything else.
+                session.ours &= !session.others || self.list.contains(&next);
+                return Some(Outcome::Follow(next));
             }
             Reply::Ended => {
                 // While the next video starts, the answer to that decides.
@@ -688,7 +777,8 @@ impl State {
                     self.error = result.err();
                 }
             }
-            Reply::Disconnected | Reply::Refreshed => {}
+            // The app tells what became of a stop.
+            Reply::Stopped(_) | Reply::Disconnected | Reply::Refreshed => {}
         }
         None
     }
@@ -717,6 +807,7 @@ impl State {
             video,
             seconds,
             generation,
+            ..
         }) = self.pending.take()
         else {
             return None;
@@ -729,16 +820,86 @@ impl State {
         }
         self.tried = None;
         self.open = false;
-        self.session = Some(Session::new(
-            device,
-            video.map(|video| *video),
-            seconds,
-            now,
-        ));
+        let mut session = Session::new(device, video.map(|video| *video), seconds, now);
+        if session.video.is_none() {
+            session.joined = Some(generation);
+            session.closed = self.step == Some(Step::NotOpen);
+        }
+        self.session = Some(session);
         Some(Outcome::HandOff {
             video: id?,
             generation,
         })
+    }
+
+    /// The mini player with the TV's video was closed at `position`: leaves the
+    /// TV, and stops it if the video came from here.
+    fn end(&mut self, watching: &Video, position: f64) -> Option<Request> {
+        let (device, stopped) = match (&self.session, &self.pending) {
+            (Some(session), _) if self.status(Some(watching)).is_some() => {
+                (session.device.clone(), session.ours)
+            }
+            // On its way there, or there already without being confirmed.
+            (
+                None,
+                Some(Pending::Start {
+                    device,
+                    video: Some(video),
+                    ..
+                }),
+            ) if video.id == watching.id => (device.clone(), true),
+            _ => return None,
+        };
+        self.forget_sponsors();
+        self.pending = None;
+        self.session = None;
+        self.error = None;
+        self.ended = Some(Ended {
+            device: device.clone(),
+            video: watching.id.clone(),
+            position,
+            stopped,
+        });
+        Some(if stopped {
+            Request::End {
+                device,
+                videos: self.ours(&watching.id),
+            }
+        } else {
+            Request::Disconnect
+        })
+    }
+
+    /// The videos to stop: the TV may have gone on to the next one meanwhile.
+    fn ours(&self, video: &str) -> Vec<String> {
+        let mut videos = self.list.clone();
+        if !videos.iter().any(|id| id == video) {
+            videos.push(video.to_owned());
+        }
+        videos
+    }
+
+    /// What a TV joined without a video shows, once.
+    fn tell(&mut self) -> Option<&'static str> {
+        let session = self.session.as_mut()?;
+        if session.told || session.video.is_some() || !(session.closed || session.nothing) {
+            return None;
+        }
+        session.told = true;
+        Some(session.shows())
+    }
+}
+
+impl Session {
+    /// What a TV without a video shows.
+    pub fn shows(&self) -> &'static str {
+        if self.closed {
+            "Connected. YouTube is not open on the TV; the next video you play opens it."
+        } else if self.nothing {
+            "Connected. YouTube on the TV shows no video; the next one you play goes there."
+        } else {
+            "Open a video to play it there."
+        }
     }
 }
 
@@ -825,6 +986,10 @@ impl super::App {
         let Some(player) = &self.player else {
             return;
         };
+        if !self.casting() && self.playback_deferred && self.state.mini_closed {
+            // Closed while the TV played: nothing loads until it is wanted.
+            return;
+        }
         let result = if self.casting() {
             let hold = if player.held() { Ok(()) } else { player.hold() };
             if self.state.cast.session.is_some() && !player.wants_pause() {
@@ -918,6 +1083,11 @@ impl super::App {
     }
 
     pub(super) fn cast_action(&mut self, ctx: &egui::Context, action: Action) {
+        let joins = self.joins();
+        self.cast_connect(ctx, action, joins);
+    }
+
+    fn cast_connect(&mut self, ctx: &egui::Context, action: Action, joins: bool) {
         match &action {
             Action::Open => self.state.cast.remember(&self.state.settings.linked_tvs),
             Action::Forget(device) => {
@@ -945,7 +1115,7 @@ impl super::App {
         }
         let Some(mut request) = self.state.cast.prepare(
             action,
-            self.state.watching.as_ref(),
+            self.state.watching.as_ref().filter(|_| !joins),
             position,
             self.local_playback_generation,
         ) else {
@@ -955,6 +1125,9 @@ impl super::App {
             && !videos.is_empty()
         {
             videos.extend(self.state.after_this());
+        }
+        if let Request::Start { videos, .. } = &request {
+            self.state.cast.list.clone_from(videos);
         }
         if let Err(error) = self.cast_request(ctx, request) {
             self.state.cast.failed_to_send(error);
@@ -972,9 +1145,14 @@ impl super::App {
             // The last video's segments say nothing about this one.
             self.state.cast.forget_sponsors();
             if let Some(session) = &mut self.state.cast.session {
-                session.show(Some(video), 0.0, Instant::now());
+                let now = Instant::now();
+                session.show(Some(video), 0.0, now);
                 // The TV is on it already.
                 session.switch_until = None;
+                session.confirmed = true;
+                if let Some(playback) = session.heard.take() {
+                    session.hear(&playback, now);
+                }
             }
         } else {
             let after = self.state.after_this();
@@ -1012,6 +1190,27 @@ impl super::App {
     /// Returns whether the action was one of them.
     pub(super) fn cast_steers(&mut self, ctx: &egui::Context, action: &crate::Action) -> bool {
         use crate::Action as Player;
+        let stopped = match &self.state.cast.session {
+            Some(session) if session.video.is_none() => true,
+            Some(session) => {
+                session.stopped
+                    && self
+                        .state
+                        .cast
+                        .shown_tv(self.state.watching.as_ref())
+                        .is_some()
+            }
+            None => false,
+        };
+        // The TV has no video: playing the one open here sends it.
+        if stopped
+            && self.state.watching.is_some()
+            && matches!(action, Player::TogglePause | Player::SetPaused(false))
+        {
+            self.show_playing();
+            self.send_open_video(ctx);
+            return true;
+        }
         let Some(status) = self.state.cast.status(self.state.watching.as_ref()) else {
             return false;
         };
@@ -1074,6 +1273,19 @@ impl super::App {
                 }
             }
             Outcome::Follow(id) => {
+                let joined = self.state.cast.session.as_ref().and_then(|s| s.joined);
+                let first = self.state.cast.session.as_ref();
+                if first.is_some_and(|session| session.video.is_none())
+                    && self.state.watching.is_some()
+                    && joined != Some(self.local_playback_generation)
+                {
+                    // One was opened here meanwhile, and goes there.
+                    return;
+                }
+                if self.state.view != crate::View::Watch {
+                    // It comes up in the mini player, not over the page.
+                    self.state.mini_closed = false;
+                }
                 let video = self.state.known_video(&id);
                 self.state.cast.following = true;
                 self.advance(video, false);
@@ -1127,7 +1339,14 @@ impl super::App {
             .flat_map(|worker| worker.poll())
             .collect();
         for reply in replies {
+            if matches!(reply, Reply::Stopped(Err(_))) && !self.casting() {
+                self.tv_not_stopped();
+            }
             let ended = matches!(reply, Reply::Ended);
+            let list = match &reply {
+                Reply::Playback(playback) => playback.list.clone(),
+                _ => Vec::new(),
+            };
             if let Some(outcome) = self.state.cast.finish(reply) {
                 if ended && self.state.cast.error.is_none() {
                     self.state.notice =
@@ -1135,17 +1354,20 @@ impl super::App {
                 }
                 self.cast_outcome(ctx, outcome);
             }
+            self.take_list(&list);
         }
         // Joined without a video, and one was opened meanwhile.
         if self.state.watching.is_some()
-            && self
-                .state
-                .cast
-                .session
-                .as_ref()
-                .is_some_and(|session| session.video.is_none())
+            && self.state.cast.session.as_ref().is_some_and(|session| {
+                session.video.is_none() && session.joined != Some(self.local_playback_generation)
+            })
         {
             self.send_open_video(ctx);
+        }
+        self.follow_details();
+        self.state.cast.joins = self.joins();
+        if let Some(shows) = self.state.cast.tell() {
+            self.state.notice = Some(shows.into());
         }
         self.settle_local();
         let now = Instant::now();
@@ -1156,7 +1378,7 @@ impl super::App {
         }
         if let Some(session) = &mut self.state.cast.session {
             session.tick(now);
-            if session.moves() || !session.confirmed {
+            if session.ticks() {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }

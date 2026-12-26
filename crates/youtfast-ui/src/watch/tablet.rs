@@ -338,7 +338,9 @@ fn suggested(state: &State) -> Vec<&Video> {
     }
     let related = state.details.ready().map(|details| &details.related);
     let all = state.up_next.iter().chain(related.into_iter().flatten());
-    all.filter(|video| seen.insert(&video.id)).collect()
+    // Of a TV's own list only the identifiers are known.
+    all.filter(|video| !video.title.is_empty() && seen.insert(&video.id))
+        .collect()
 }
 
 /// Rows in the column beside the video, large cards where there is room for two.
@@ -383,7 +385,10 @@ mod tests {
     use super::*;
 
     fn video(id: &str) -> Video {
-        Video::from_id(id.into())
+        Video {
+            title: id.into(),
+            ..Video::from_id(id.into())
+        }
     }
 
     #[test]
@@ -391,7 +396,8 @@ mod tests {
         let mut state = State::default();
         state.watching = Some(video("a"));
         state.queue = vec![video("q")].into();
-        state.up_next = vec![video("a"), video("b"), video("b"), video("q")].into();
+        let unknown = Video::from_id("c".into());
+        state.up_next = vec![video("a"), video("b"), video("b"), unknown, video("q")].into();
         let ids: Vec<_> = suggested(&state).iter().map(|v| v.id.clone()).collect();
         assert_eq!(ids, ["b"]);
     }

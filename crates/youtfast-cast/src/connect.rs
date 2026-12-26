@@ -28,6 +28,9 @@ pub enum Step {
     Opening,
     /// YouTube's servers, which pass the video on to the TV.
     Joining,
+    /// YouTube is not open on a TV joined without a video, and stays so. The
+    /// first video opened will open it.
+    NotOpen,
 }
 
 /// Notes a stage in the local log: fixed words and a time, never a name, an
@@ -62,6 +65,7 @@ pub(super) async fn start(
                     Step::Searching => "searching for the TV again",
                     Step::Opening => "opening YouTube",
                     Step::Joining => "joining YouTube",
+                    Step::NotOpen => "YouTube is not open",
                 },
                 since,
             );
@@ -74,7 +78,7 @@ pub(super) async fn start(
         .unwrap_or(Err(match now.get() {
             Step::Reaching | Step::Searching => Error::NotReachable,
             Step::Opening => Error::NotOpened,
-            Step::Joining => Error::Offline,
+            Step::Joining | Step::NotOpen => Error::Offline,
         }));
     note(
         match result {
@@ -110,6 +114,17 @@ async fn run(
         }
     }
     *connected = None;
+    if start.videos.is_empty() {
+        if let Some(mut session) = join(device, start.gate, step).await? {
+            // One known to be absent may be about to come.
+            session.await_screen().await?;
+            session.look().await?;
+            *connected = Some((device.clone(), session));
+        } else {
+            step(Step::NotOpen);
+        }
+        return Ok(());
+    }
     let mut refused = 0;
     let session = loop {
         // A screen refused twice needs an app that asks YouTube for a new one.
@@ -130,13 +145,67 @@ async fn run(
     let (_, session) = connected.insert((device.clone(), session));
     // An app just opened may take a moment to join; what is sent before is lost.
     session.await_screen().await?;
-    if start.videos.is_empty() {
-        session.ask().await
-    } else {
-        session.play(start.videos, start.seconds).await?;
-        // For the volume slider, which can wait.
-        session.ask_soon();
-        Ok(())
+    session.play(start.videos, start.seconds).await?;
+    // For the volume slider, which can wait.
+    session.ask_soon();
+    Ok(())
+}
+
+/// Connects to YouTube as it is on the TV, without opening or closing anything
+/// there. Nothing if it is not open.
+pub(super) async fn join<S: Fn(Step) + ?Sized>(
+    device: &mut Device,
+    gate: &RequestGate,
+    step: &S,
+) -> Result<Option<lounge::Session>, Error> {
+    let mut refused = 0;
+    loop {
+        let screen = match open_screen(device).await {
+            Err(Error::NotReachable) => {
+                step(Step::Searching);
+                *device = reach(device).await?;
+                open_screen(device).await?
+            }
+            screen => screen?,
+        };
+        let Some(screen) = screen else {
+            return Ok(None);
+        };
+        step(Step::Joining);
+        match lounge::Session::connect(&screen, gate).await {
+            Ok(session) => return Ok(Some(session)),
+            Err(Error::ConnectionExpired) if matches!(device.protocol, Protocol::Linked { .. }) => {
+                return Err(Error::NotLinked);
+            }
+            Err(Error::ConnectionExpired) if refused < 2 => refused += 1,
+            Err(Error::ConnectionExpired) => return Err(Error::AppSilent),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// The screen of the YouTube app that is open on the TV.
+async fn open_screen(device: &Device) -> Result<Option<String>, Error> {
+    match &device.protocol {
+        Protocol::Linked { screen } => Ok(Some(screen.clone())),
+        Protocol::YouTube { endpoint } => dial::running_screen(endpoint, device.host).await,
+        Protocol::GoogleCast => {
+            let listed = castv2::open_screen(device.host).await;
+            if matches!(listed, Ok(Some(_)) | Err(Error::NotReachable)) {
+                return listed;
+            }
+            // An app opened with the TV's remote need not be a Cast app; DIAL,
+            // which many Cast TVs answer too, knows it all the same.
+            match dial::find(device.host).await.map(|found| found.protocol) {
+                Ok(Protocol::YouTube { endpoint }) => {
+                    match dial::running_screen(&endpoint, device.host).await {
+                        Ok(Some(screen)) => Ok(Some(screen)),
+                        _ => listed,
+                    }
+                }
+                _ => listed,
+            }
+        }
     }
 }
 

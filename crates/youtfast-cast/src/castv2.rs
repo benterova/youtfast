@@ -66,6 +66,20 @@ pub(super) async fn open_youtube(
     })
 }
 
+/// The screen of the YouTube app that is open, if there is one. Opens nothing.
+pub(super) async fn open_screen(host: IpAddr) -> Result<Option<String>, Error> {
+    let mut channel = dial(host).await?;
+    let app = channel.running().await.map_err(|error| match error {
+        Error::TimedOut => Error::NotReachable,
+        error => error,
+    })?;
+    let Some(app) = app else {
+        return Ok(None);
+    };
+    let screen = channel.screen_of(&app, JOIN_WAIT).await?;
+    screen.map(Some).ok_or(Error::AppSilent)
+}
+
 /// Closes YouTube if that is what the TV shows.
 pub(super) async fn close_youtube(host: IpAddr) -> Result<(), Error> {
     dial(host).await?.close_youtube().await

@@ -1723,6 +1723,30 @@ msgstr "A reprodução na TV não foi confirmada. Confira a TV antes de tentar n
 msgid "This video or device cannot be sent to the TV."
 msgstr "Não é possível transmitir este vídeo ou usar este dispositivo."
 
+msgid "Stopped on the TV."
+msgstr "Parado na TV."
+
+msgid "Undo"
+msgstr "Desfazer"
+
+msgid "Disconnected. The TV plays on."
+msgstr "Desconectado. A TV continua a reprodução."
+
+msgid "Connected. YouTube is not open on the TV; the next video you play opens it."
+msgstr "Conectado. O YouTube não está aberto na TV; o próximo vídeo o abrirá."
+
+msgid "Connected. YouTube on the TV shows no video; the next one you play goes there."
+msgstr "Conectado. O YouTube não mostra nenhum vídeo na TV; o próximo irá para lá."
+
+msgid "Could not stop the video on the TV. Use the TV's remote."
+msgstr "Não foi possível parar o vídeo na TV. Use o controle remoto."
+
+msgid "No video on the TV"
+msgstr "Nenhum vídeo na TV"
+
+msgid "Disconnect"
+msgstr "Desconectar"
+
 msgid "The TV stopped playing. The video is paused here."
 msgstr "A TV parou a reprodução. O vídeo está pausado aqui."
 

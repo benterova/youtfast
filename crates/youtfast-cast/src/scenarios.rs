@@ -106,8 +106,9 @@ async fn with(asleep: u64, set: impl FnOnce(&mut Tv), then: impl AsyncFnOnce(Rem
         replies,
         tv,
     };
+    let mut ending = Ending::default();
     tokio::select! {
-        () = work(incoming, outgoing, RequestGate::default()) => {}
+        () = work(incoming, outgoing, RequestGate::default(), &mut ending) => {}
         () = then(remote) => {}
     }
 }
@@ -410,6 +411,264 @@ async fn a_lost_connection_is_shown_and_comes_back_with_the_position() {
             let log = remote.tv.tv().log.clone();
             let sent = log.iter().filter(|entry| entry.starts_with("setPlaylist"));
             assert_eq!(sent.count(), 1, "the TV plays on untouched");
+        },
+    )
+    .await;
+}
+
+impl Remote {
+    fn join(&self) {
+        self.send(Request::Start {
+            attempt: 1,
+            fresh: true,
+            device: device("127.0.0.1"),
+            videos: Vec::new(),
+            seconds: 0,
+        });
+    }
+
+    fn end(&self, videos: &[&str]) {
+        self.send(Request::End {
+            device: device("127.0.0.1"),
+            videos: videos.iter().map(|id| (*id).to_owned()).collect(),
+        });
+    }
+
+    async fn stopped(&self, within: u64) -> Result<Duration, Error> {
+        let (result, took) = self
+            .wait(within, |reply| match reply {
+                Reply::Stopped(result) => Some(*result),
+                _ => None,
+            })
+            .await
+            .unwrap_or_else(|| panic!("the TV was not stopped within {within} s"));
+        result.map(|()| took)
+    }
+
+    /// What only asks changes nothing on the TV.
+    fn changed_nothing(&self) {
+        let log = self.tv.tv().log.clone();
+        let asks = ["getNowPlaying", "getVolume"];
+        assert!(
+            log.iter().all(|entry| asks.contains(&entry.as_str())),
+            "{log:?}"
+        );
+    }
+}
+
+fn open_with(tv: &mut Tv, video: Option<(&str, f64)>) {
+    tv.open_app(Some(Instant::now()));
+    tv.video = video.map(|(id, at)| (id.to_owned(), at));
+}
+
+#[tokio::test]
+async fn joining_hears_the_tvs_video_and_changes_nothing() {
+    with(
+        0,
+        |tv| {
+            open_with(tv, Some(("other_video", 77.0)));
+            tv.company = true;
+            tv.extra = serde_json::json!({"videoIds": "other_video,third_video"});
+        },
+        async |remote| {
+            remote.join();
+            assert!(remote.started(6).await.is_ok());
+            let playback = remote.heard(3).await;
+            assert_eq!(playback.video.as_deref(), Some("other_video"));
+            assert_eq!(playback.position, Some(77.0));
+            assert_eq!(playback.duration, Some(600.0));
+            assert_eq!(playback.list, ["other_video", "third_video"]);
+            assert!(playback.others && !playback.nothing && !playback.closed && !playback.ad);
+            // The remote of the TV changes the video, then pauses it.
+            {
+                let mut tv = remote.tv.tv();
+                tv.video = Some(("third_video".into(), 5.0));
+                tv.extra = serde_json::json!({"state": "2"});
+                tv.set_present(true);
+            }
+            remote.send(Request::Refresh);
+            let paused = remote
+                .wait(5, |reply| match reply {
+                    Reply::Playback(playback)
+                        if playback.video.as_deref() == Some("third_video") =>
+                    {
+                        Some(playback.playing || playback.waiting)
+                    }
+                    _ => None,
+                })
+                .await;
+            assert_eq!(paused.map(|(playing, _)| playing), Some(false));
+            remote.changed_nothing();
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn joining_while_an_advertisement_runs_says_so() {
+    with(
+        0,
+        |tv| {
+            open_with(tv, Some(("other_video", 0.0)));
+            tv.extra = serde_json::json!({"state": "1081"});
+        },
+        async |remote| {
+            remote.join();
+            assert!(remote.started(6).await.is_ok());
+            assert!(remote.heard(3).await.ad);
+            remote.changed_nothing();
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn joining_a_tv_without_a_video_says_so() {
+    with(
+        0,
+        |tv| open_with(tv, None),
+        async |remote| {
+            remote.join();
+            assert!(remote.started(6).await.is_ok());
+            let nothing = remote.wait(3, |reply| match reply {
+                Reply::Playback(playback) if playback.nothing => Some(playback.closed),
+                _ => None,
+            });
+            assert_eq!(nothing.await.map(|(closed, _)| closed), Some(false));
+            remote.changed_nothing();
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn joining_does_not_open_youtube_but_the_next_video_does() {
+    with(
+        0,
+        |tv| tv.present = false,
+        async |remote| {
+            remote.join();
+            let mut told = false;
+            let started = remote.wait(12, |reply| match reply {
+                Reply::Step { step, .. } => {
+                    told |= *step == Step::NotOpen;
+                    None
+                }
+                Reply::Started { result, .. } => Some(*result),
+                _ => None,
+            });
+            assert_eq!(started.await.map(|(result, _)| result), Some(Ok(())));
+            assert!(told);
+            remote.changed_nothing();
+            remote.start(device("127.0.0.1"));
+            remote
+                .plays("first video after joining a closed TV", 6)
+                .await;
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_end_stops_the_tv_at_once_and_an_undo_plays_on() {
+    with(
+        0,
+        |_| {},
+        async |remote| {
+            remote.start(device("127.0.0.1"));
+            remote.plays("first start", 5).await;
+            remote.end(&[VIDEO]);
+            let took = remote.stopped(3).await.unwrap();
+            assert!(remote.tv.tv().video.is_none());
+            assert!(!remote.tv.tv().log.iter().any(|entry| entry == "STOP"));
+            eprintln!("TIME stopped: {} ms", took.as_millis());
+            remote.start(device("127.0.0.1"));
+            remote.plays("undo", 4).await;
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_undo_right_after_the_end_wins() {
+    with(
+        0,
+        |_| {},
+        async |remote| {
+            remote.start(device("127.0.0.1"));
+            remote.plays("first start", 5).await;
+            remote.end(&[VIDEO]);
+            remote.start(device("127.0.0.1"));
+            remote.plays("undo at once", 5).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(remote.tv.tv().video.is_some());
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_end_arrives_when_the_connection_is_only_coming_back() {
+    with(
+        0,
+        |_| {},
+        async |remote| {
+            remote.start(device("127.0.0.1"));
+            remote.plays("first start", 5).await;
+            {
+                let mut tv = remote.tv.tv();
+                tv.forget_channels();
+                tv.hang = 1000;
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            remote.end(&[VIDEO]);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert!(remote.tv.tv().video.is_some());
+            remote.tv.tv().hang = 0;
+            let took = remote.stopped(15).await.unwrap();
+            eprintln!("TIME stopped once back: {} ms", took.as_millis());
+            assert!(remote.tv.tv().video.is_none());
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_end_leaves_what_somebody_else_put_on_meanwhile() {
+    with(
+        0,
+        |_| {},
+        async |remote| {
+            remote.start(device("127.0.0.1"));
+            remote.plays("first start", 5).await;
+            {
+                let mut tv = remote.tv.tv();
+                tv.forget_channels();
+                tv.hang = 3;
+                tv.video = Some(("other_video".into(), 1.0));
+            }
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            remote.end(&[VIDEO]);
+            assert!(remote.stopped(25).await.is_ok());
+            let tv = remote.tv.tv();
+            assert!(tv.video.is_some() && !tv.log.iter().any(|entry| entry == "stopVideo"));
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_tv_that_does_not_stop_gets_its_app_closed() {
+    with(
+        0,
+        |_| {},
+        async |remote| {
+            remote.start(device("127.0.0.1"));
+            remote.plays("first start", 5).await;
+            remote.tv.tv().ignores_stop = true;
+            remote.end(&[VIDEO]);
+            assert!(remote.stopped(8).await.is_ok());
+            assert!(remote.tv.tv().app.is_none());
         },
     )
     .await;

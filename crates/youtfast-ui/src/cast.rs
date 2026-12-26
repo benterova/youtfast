@@ -120,7 +120,7 @@ fn picker(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
             None | Some(Step::Reaching) => tr(locale, "Waiting for the TV…"),
             Some(Step::Searching) => tr(locale, "The TV does not answer. Looking for it again…"),
             Some(Step::Opening) => tr(locale, "Opening YouTube on the TV…"),
-            Some(Step::Joining) => tr(locale, "Connecting to YouTube on the TV…"),
+            Some(Step::Joining | Step::NotOpen) => tr(locale, "Connecting to YouTube on the TV…"),
         };
         waiting(ui, &palette, &doing);
         ui.add_space(4.0);
@@ -153,7 +153,7 @@ fn picker(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
         }
         return;
     }
-    match &state.watching {
+    match state.watching.as_ref().filter(|_| !cast.joins) {
         Some(video) => {
             note(ui, &palette, &tr(locale, "Send the current video:"));
             ui.add(
@@ -437,6 +437,8 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                     ("Connected", palette.green)
                 } else if !session.confirmed {
                     ("Loading on the TV…", palette.warning)
+                } else if session.stopped {
+                    ("No video on the TV", palette.secondary)
                 } else if session.status.paused {
                     ("Paused on the TV", palette.secondary)
                 } else {
@@ -486,7 +488,15 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                         }
                     });
                 }
-                None => note(ui, &palette, &tr(locale, "Open a video to play it there.")),
+                None => note(ui, &palette, &tr(locale, session.shows())),
+            }
+            if session.closed {
+                // Nothing there to steer.
+                ui.add_space(4.0);
+                if command(ui, "Disconnect", false) {
+                    actions.push(Action::Cast(CastAction::Disconnect));
+                }
+                return;
             }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {

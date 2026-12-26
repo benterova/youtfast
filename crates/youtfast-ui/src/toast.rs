@@ -62,6 +62,23 @@ pub(super) fn notice_toast(ctx: &egui::Context, state: &State, actions: &mut Vec
                                 .wrap(),
                             );
                         });
+                        let ended = state
+                            .cast
+                            .ended
+                            .as_ref()
+                            .map(youtfast_app::cast::Ended::notice);
+                        if let Some((text, button)) = ended
+                            && text == notice
+                            && widgets::button(
+                                ui,
+                                &widgets::on_card(palette),
+                                tr(locale, button).as_ref(),
+                                widgets::ButtonStyle::Primary,
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::CastEnded);
+                        }
                         match &state.update {
                             youtfast_desktop::updater::UpdateState::Available(release)
                                 if matches!(

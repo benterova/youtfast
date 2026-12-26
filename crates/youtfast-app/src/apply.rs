@@ -351,7 +351,8 @@ impl App {
             Action::SetDeArrowThumbnails(on) => self.set_dearrow_thumbnails(ctx, on),
             Action::SkipSegment => self.skip_segment(),
             Action::ReturnToWatch => self.return_to_watch(),
-            Action::CloseMiniPlayer => self.close_mini_player(),
+            Action::CloseMiniPlayer => self.close_mini_player_and_tv(ctx),
+            Action::CastEnded => self.cast_ended(ctx),
             Action::TogglePip => {
                 if self.state.pip_open {
                     self.return_from_pip(ctx);

@@ -175,7 +175,7 @@ pub(super) fn up_next(ui: &mut Ui, state: &State, large: bool, actions: &mut Vec
     let next: Vec<&Video> = state
         .up_next
         .iter()
-        .filter(|video| Some(video.id.as_str()) != watching)
+        .filter(|video| Some(video.id.as_str()) != watching && !video.title.is_empty())
         .collect();
     if next.is_empty() {
         return;

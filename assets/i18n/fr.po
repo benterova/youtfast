@@ -1724,6 +1724,30 @@ msgstr "La lecture sur la TV n’a pas été confirmée. Vérifiez-la avant de r
 msgid "This video or device cannot be sent to the TV."
 msgstr "Impossible de diffuser cette vidéo ou d’utiliser cet appareil."
 
+msgid "Stopped on the TV."
+msgstr "Arrêté sur la TV."
+
+msgid "Undo"
+msgstr "Annuler"
+
+msgid "Disconnected. The TV plays on."
+msgstr "Déconnecté. La TV continue la lecture."
+
+msgid "Connected. YouTube is not open on the TV; the next video you play opens it."
+msgstr "Connecté. YouTube n’est pas ouvert sur la TV ; la prochaine vidéo l’ouvrira."
+
+msgid "Connected. YouTube on the TV shows no video; the next one you play goes there."
+msgstr "Connecté. YouTube n’affiche aucune vidéo sur la TV ; la prochaine y sera lue."
+
+msgid "Could not stop the video on the TV. Use the TV's remote."
+msgstr "Impossible d’arrêter la vidéo sur la TV. Utilisez sa télécommande."
+
+msgid "No video on the TV"
+msgstr "Aucune vidéo sur la TV"
+
+msgid "Disconnect"
+msgstr "Déconnecter"
+
 msgid "The TV stopped playing. The video is paused here."
 msgstr "La TV a arrêté la lecture. La vidéo est en pause ici."
 

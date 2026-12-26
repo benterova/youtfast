@@ -263,8 +263,12 @@ pub enum Action {
     SkipSegment,
     /// The mini player's video, back on its watch page.
     ReturnToWatch,
-    /// The mini player's close: pauses and hides it.
+    /// The mini player's close: pauses and hides it, and ends what it shows on
+    /// a TV.
     CloseMiniPlayer,
+    /// The button of the notice that the closed mini player's video ended on
+    /// the TV ([`crate::cast::Ended`]).
+    CastEnded,
     /// Open or return from the pop-out picture-in-picture OS window.
     TogglePip,
     /// Close the pop-out picture-in-picture window and pause playback.

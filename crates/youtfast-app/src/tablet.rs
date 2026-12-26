@@ -212,6 +212,9 @@ fn notice_time(notice: &str) -> Option<Duration> {
         None
     } else if notice.starts_with("Could not") {
         Some(Duration::from_secs(8))
+    } else if notice.contains("TV") {
+        // Longer to read, or with a button to reach.
+        Some(Duration::from_secs(7))
     } else {
         Some(Duration::from_secs(3))
     }

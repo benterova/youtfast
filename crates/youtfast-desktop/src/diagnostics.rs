@@ -285,6 +285,9 @@ fn cast(message: &str) -> bool {
                     "start failed",
                     "connection lost",
                     "connection back",
+                    "TV stopped",
+                    "TV not stopped",
+                    "YouTube is not open",
                 ]
                 .contains(&what)
         })

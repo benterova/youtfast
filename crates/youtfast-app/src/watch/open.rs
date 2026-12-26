@@ -88,6 +88,11 @@ impl App {
         self.pending_local_playback = None;
         self.playback_deferred = false;
         self.resume_at = None;
+        self.state.cast.ended = None;
+        if !casting {
+            // Held still after a mini player closed with its TV.
+            self.with_player(Mpv::let_go);
+        }
         self.local_playback_generation += 1;
         log::debug!("opening video");
         self.playback_report = history_sync::PlaybackReport::default();

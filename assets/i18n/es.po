@@ -1724,6 +1724,30 @@ msgstr "No se confirmó la reproducción en la TV. Compruébala antes de reinten
 msgid "This video or device cannot be sent to the TV."
 msgstr "No se puede transmitir este vídeo o usar este dispositivo."
 
+msgid "Stopped on the TV."
+msgstr "Detenido en la TV."
+
+msgid "Undo"
+msgstr "Deshacer"
+
+msgid "Disconnected. The TV plays on."
+msgstr "Desconectado. La TV sigue reproduciendo."
+
+msgid "Connected. YouTube is not open on the TV; the next video you play opens it."
+msgstr "Conectado. YouTube no está abierto en la TV; el próximo vídeo lo abrirá."
+
+msgid "Connected. YouTube on the TV shows no video; the next one you play goes there."
+msgstr "Conectado. YouTube no muestra ningún vídeo en la TV; el próximo se verá allí."
+
+msgid "Could not stop the video on the TV. Use the TV's remote."
+msgstr "No se pudo detener el vídeo en la TV. Usa el mando de la TV."
+
+msgid "No video on the TV"
+msgstr "Ningún vídeo en la TV"
+
+msgid "Disconnect"
+msgstr "Desconectar"
+
 msgid "The TV stopped playing. The video is paused here."
 msgstr "La TV dejó de reproducir. El vídeo está en pausa aquí."
 

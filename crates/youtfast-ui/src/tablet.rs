@@ -968,7 +968,11 @@ fn mini(
                 (
                     rect.right_top() + vec2(-half, half),
                     Icon::Close,
-                    "Close and pause",
+                    if state.cast.shown_tv(state.watching.as_ref()).is_some() {
+                        "Close"
+                    } else {
+                        "Close and pause"
+                    },
                     Action::CloseMiniPlayer,
                 ),
             ] {

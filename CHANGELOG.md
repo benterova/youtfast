@@ -18,6 +18,9 @@ are the distribution record.
   connected, the player's own controls, the mini player and the media keys steer
   the TV, videos you open play there, and the TV goes on with the queue and
   autoplay by itself. Afterwards the video can go on here from the TV's position.
+- Connecting to a TV with no video open here shows and steers what the TV plays,
+  without changing it.
+- Closing the mini player while casting stops the video on the TV, with **Undo**.
 - Cast from the tablet interface: the button is in the top bar and the player.
 - TVs linked with a code stay in the list until you forget them.
 - Hold a finger on any text box and choose **Paste**.

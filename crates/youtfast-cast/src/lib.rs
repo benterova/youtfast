@@ -12,6 +12,10 @@ use std::time::Duration;
 const DEADLINE: Duration = Duration::from_secs(30);
 /// A command to the TV in use.
 const COMMAND_DEADLINE: Duration = Duration::from_secs(15);
+/// For a TV to be told to stop, also when the connection is only coming back.
+const END_DEADLINE: Duration = Duration::from_secs(60);
+/// What the app waits for that when it is closed.
+const LAST_WORDS: Duration = Duration::from_secs(3);
 /// More commands than fingers can queue while one is on its way.
 const QUEUE: usize = 32;
 
@@ -166,7 +170,8 @@ pub enum Request {
         fresh: bool,
         device: Device,
         /// The video to play and the ones after it, which the TV plays by
-        /// itself. Empty joins the TV and leaves what it shows.
+        /// itself. Empty joins the TV and changes nothing on it: YouTube is not
+        /// opened either ([`Step::NotOpen`]).
         videos: Vec<String>,
         seconds: u32,
     },
@@ -179,6 +184,13 @@ pub enum Request {
         device: Device,
         video: String,
         next: bool,
+    },
+    /// Stops the TV and leaves it, on a new connection if need be. Only one of
+    /// `videos` is stopped. Goes on beside other requests; a start on the same
+    /// TV replaces it.
+    End {
+        device: Device,
+        videos: Vec<String>,
     },
     /// This device slept: the connection may be dead and the news old. Asks
     /// the TV anew and changes nothing on it.
@@ -215,6 +227,8 @@ pub enum Reply {
         result: Result<(), Error>,
     },
     Queued(Result<(), Error>),
+    /// What [`Request::End`] came to.
+    Stopped(Result<(), Error>),
     /// [`Reply::Playback`] follows once the TV answers.
     Refreshed,
 }
@@ -240,6 +254,14 @@ pub struct Playback {
     pub ad: bool,
     /// The connection is lost and being made again; the TV plays on.
     pub lost: bool,
+    /// YouTube is open on the TV without a video.
+    pub nothing: bool,
+    /// YouTube is not open on the TV.
+    pub closed: bool,
+    /// Other remote controls are connected to the TV too.
+    pub others: bool,
+    /// What the TV plays in order. Empty if it does not say.
+    pub list: Vec<String>,
 }
 
 pub struct Worker {
@@ -263,10 +285,13 @@ impl Worker {
             .name("youtfast-cast".into())
             .spawn(move || {
                 runtime.block_on(async move {
+                    let mut ending = Ending::default();
                     tokio::select! {
                         _ = stopping => {},
-                        _ = work(incoming, outgoing, gate) => {},
+                        _ = work(incoming, outgoing, gate, &mut ending) => {},
                     }
+                    // The app was closed right after a TV was told to stop.
+                    let _ = tokio::time::timeout(LAST_WORDS, ending.done()).await;
                 });
             })
             .map_err(|_| Error::Unavailable)?;
@@ -322,6 +347,7 @@ async fn work(
     mut incoming: tokio::sync::mpsc::Receiver<Request>,
     outgoing: Outgoing,
     gate: RequestGate,
+    ending: &mut Ending,
 ) {
     let mut connected: Connected = None;
     // Came in while another request ran.
@@ -374,12 +400,26 @@ async fn work(
                     outgoing.send(Reply::Scanned(result));
                 });
             }
+            Request::End { device, videos } => {
+                let session = connected
+                    .take()
+                    .filter(|(target, _)| *target == device)
+                    .map(|(_, session)| session);
+                let (gate, outgoing) = (gate.clone(), outgoing.clone());
+                ending.start(device.clone(), async move {
+                    let result = end(device, &videos, session, &gate).await;
+                    outgoing.send(Reply::Stopped(result));
+                });
+            }
             Request::CheckSponsor { .. } if !waiting.is_empty() => {
                 outgoing.send(Reply::SponsorChecked(Ok(Sponsor::default())));
             }
             request => {
                 let starts = matches!(request, Request::Start { .. });
                 let checks = matches!(request, Request::CheckSponsor { .. });
+                if let Request::Start { device, .. } = &request {
+                    ending.give_up(device);
+                }
                 if starts && !scan.is_empty() {
                     scan.shutdown().await;
                     outgoing.send(Reply::Scanned(Ok(())));
@@ -388,9 +428,7 @@ async fn work(
                 // Somebody who gives up, or picks another TV or video, does not
                 // wait for what a TV out of reach was asked before.
                 let reply = loop {
-                    let gives_way = |newer: &Request| {
-                        checks || matches!(newer, Request::Start { .. } | Request::Disconnect)
-                    };
+                    let gives_way = |newer: &Request| checks || leaves(newer);
                     if waiting.iter().any(gives_way) {
                         break None;
                     }
@@ -410,15 +448,118 @@ async fn work(
                     }
                     // What was meant for the start given up is pointless.
                     None => {
-                        while waiting.front().is_some_and(|request| {
-                            !matches!(request, Request::Start { .. } | Request::Disconnect)
-                        }) {
+                        while waiting.front().is_some_and(|request| !leaves(request)) {
                             waiting.pop_front();
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/// Whether what runs is pointless once this is asked for.
+fn leaves(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Start { .. } | Request::Disconnect | Request::End { .. }
+    )
+}
+
+/// The TVs being told to stop.
+#[derive(Default)]
+struct Ending {
+    tasks: tokio::task::JoinSet<()>,
+    devices: Vec<(Device, tokio::task::AbortHandle)>,
+}
+
+impl Ending {
+    fn start(&mut self, device: Device, task: impl Future<Output = ()> + Send + 'static) {
+        while self.tasks.try_join_next().is_some() {}
+        self.give_up(&device);
+        self.devices.push((device, self.tasks.spawn(task)));
+    }
+
+    /// This TV is wanted again.
+    fn give_up(&mut self, device: &Device) {
+        self.devices.retain(|(ending, task)| {
+            if ending == device {
+                task.abort();
+            }
+            ending != device && !task.is_finished()
+        });
+    }
+
+    async fn done(&mut self) {
+        while self.tasks.join_next().await.is_some() {}
+    }
+}
+
+/// Stops the TV and makes sure that it did: asks on a new connection if there
+/// is none that works, and closes YouTube on a TV that plays on.
+async fn end(
+    mut device: Device,
+    videos: &[String],
+    mut session: Option<lounge::Session>,
+    gate: &RequestGate,
+) -> Result<(), Error> {
+    let since = std::time::Instant::now();
+    let mut last = Error::TimedOut;
+    let result = tokio::time::timeout(END_DEADLINE, async {
+        loop {
+            let current = match session.take() {
+                Some(session) => Ok(Some(session)),
+                None => connect::join(&mut device, gate, &|_| {}).await,
+            };
+            let mut current = match current {
+                Ok(Some(session)) => session,
+                // YouTube is not open there any more.
+                Ok(None) => return Ok(()),
+                Err(error @ (Error::NotLinked | Error::YouTubePaused)) => return Err(error),
+                Err(error) => {
+                    last = error;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+            let stopped = match current.finish(videos).await {
+                Ok(true) => Ok(()),
+                Ok(false) => match close(&device).await {
+                    // A linked TV can only be asked through YouTube.
+                    Err(_) => current.control(Control::Pause).await,
+                    closed => closed,
+                },
+                Err(error) => Err(error),
+            };
+            match stopped {
+                Ok(()) => {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), current.leave()).await;
+                    return Ok(());
+                }
+                Err(Error::YouTubePaused) => return Err(Error::YouTubePaused),
+                Err(error) => last = error,
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .unwrap_or(Err(last));
+    connect::note(
+        match result {
+            Ok(()) => "TV stopped",
+            Err(_) => "TV not stopped",
+        },
+        since,
+    );
+    result
+}
+
+/// Closes YouTube on the TV.
+async fn close(device: &Device) -> Result<(), Error> {
+    match &device.protocol {
+        Protocol::GoogleCast => castv2::close_youtube(device.host).await,
+        Protocol::YouTube { endpoint } => dial::stop(endpoint, device.host).await,
+        Protocol::Linked { .. } => Err(Error::Unsupported),
     }
 }
 
@@ -461,7 +602,9 @@ async fn execute(
             }
             Reply::Refreshed
         }
+        // Both run beside the others.
         Request::Scan => Reply::Scanned(Err(Error::InvalidRequest)),
+        Request::End { .. } => Reply::Stopped(Err(Error::InvalidRequest)),
         Request::FindYouTube(host) => Reply::Devices(find(host).await.map(|device| vec![device])),
         Request::Link(code) => Reply::Devices(
             tokio::time::timeout(DEADLINE, lounge::link(&code, gate))
@@ -526,13 +669,8 @@ async fn steer(device: &Device, control: Control, connected: &mut Connected) -> 
     let google_cast = device.protocol == Protocol::GoogleCast;
     match control {
         Control::Stop => {
-            let closed = match &device.protocol {
-                Protocol::GoogleCast => castv2::close_youtube(device.host).await,
-                Protocol::YouTube { endpoint } => dial::stop(endpoint, device.host).await,
-                Protocol::Linked { .. } => Err(Error::Unsupported),
-            };
             // A TV that does not close the app stops the video instead.
-            if closed.is_err() {
+            if close(device).await.is_err() {
                 session.control(Control::Stop).await?;
             }
             *connected = None;

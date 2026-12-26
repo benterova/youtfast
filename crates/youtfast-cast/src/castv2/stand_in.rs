@@ -50,6 +50,12 @@ pub struct Tv {
     /// The TV's app is in its Lounge session.
     pub present: bool,
     pub video: Option<(String, f64)>,
+    /// What else the TV says about the video, over what [`Tv::now_playing`] has.
+    pub extra: Value,
+    /// Goes on when told to stop.
+    pub ignores_stop: bool,
+    /// Another remote control is connected.
+    pub company: bool,
     /// What the TV was told, in order.
     pub log: Vec<String>,
     apps: u32,
@@ -73,6 +79,9 @@ impl Tv {
 
     fn devices(&self) -> Value {
         let mut devices = vec![json!({"type": "REMOTE_CONTROL", "name": "YouTFast"})];
+        if self.company {
+            devices.push(json!({"type": "REMOTE_CONTROL", "name": "Phone", "id": "other"}));
+        }
         if self.present {
             devices.push(json!({"type": "LOUNGE_SCREEN", "name": "TV"}));
         }
@@ -96,8 +105,14 @@ impl Tv {
 
     fn now_playing(&self) -> Value {
         match &self.video {
-            Some((video, at)) => json!(["nowPlaying", {"videoId": video, "state": "1",
-                "currentTime": at.to_string(), "duration": "600"}]),
+            Some((video, at)) => {
+                let mut event = json!(["nowPlaying", {"videoId": video, "state": "1",
+                    "currentTime": at.to_string(), "duration": "600"}]);
+                for (key, value) in self.extra.as_object().into_iter().flatten() {
+                    event[1][key] = value.clone();
+                }
+                event
+            }
             None => json!(["nowPlaying", {}]),
         }
     }
@@ -126,6 +141,11 @@ impl Tv {
                 self.say(&playing);
             }
             "getNowPlaying" => {
+                let playing = self.now_playing();
+                self.say(&playing);
+            }
+            "stopVideo" if !self.ignores_stop => {
+                self.video = None;
                 let playing = self.now_playing();
                 self.say(&playing);
             }
@@ -159,6 +179,9 @@ impl StandIn {
             hang: 0,
             present: true,
             video: None,
+            extra: Value::Null,
+            ignores_stop: false,
+            company: false,
             log: Vec::new(),
             apps: 0,
             channels: HashMap::new(),
