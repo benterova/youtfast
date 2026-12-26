@@ -192,13 +192,8 @@ pub(super) fn picture_content(
     if let Some(tv) = content.tv {
         on_tv(ui, rect, radius, locale, content.thumbnail, tv);
         if status.is_some_and(|status| status.buffering) {
-            let size = (rect.height() / 8.0).clamp(16.0, 32.0);
             let below = rect.center() + vec2(0.0, rect.height() * 0.3);
-            paint_buffering_spinner(
-                ui,
-                Rect::from_center_size(below, vec2(size, size)),
-                Color32::WHITE,
-            );
+            waiting_dots(ui, below, (rect.height() / 40.0).clamp(3.0, 6.0));
         }
         return;
     }
@@ -323,6 +318,24 @@ fn on_tv(
         text,
         Color32::WHITE,
     );
+}
+
+/// The TV loads or shows an ad, which can take minutes: a light goes from dot to
+/// dot twice a second, as a turning spinner would draw the page 30 times for that.
+fn waiting_dots(ui: &Ui, middle: Pos2, radius: f32) {
+    if !ui.is_rect_visible(Rect::from_center_size(middle, vec2(10.0, 2.0) * radius)) {
+        return;
+    }
+    let steps = ui.input(|input| input.time) * 2.0;
+    let left = (steps.floor() + 1.0 - steps) / 2.0;
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(left.max(0.05)));
+    for dot in 0..3 {
+        let lit = steps as u64 % 3 == dot;
+        let place = middle + vec2((dot as f32 - 1.0) * 4.0 * radius, 0.0);
+        let color = Color32::from_white_alpha(if lit { 255 } else { 90 });
+        ui.painter().circle_filled(place, radius, color);
+    }
 }
 
 /// Draws the buffering spinner at ~30 fps while visible and skips repaints when

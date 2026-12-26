@@ -224,14 +224,14 @@ tool is needed. There are three ways to reach a TV:
    forget it with the cross beside its name; its name and screen identifier are
    kept in the settings file on this device.
 3. Choose the TV. The open video goes on there from the same position, a live one
-   at its edge, and pauses here. Without an open video YouTFast only connects,
+   at its edge. This device is silent from the moment you choose a TV. Without an open video YouTFast only connects,
    and the next video you open plays on the TV. If the TV shows an ad or asks
    who is watching, answer on the TV; YouTFast never handles that login.
    YouTFast says what it is waiting for: the TV, its YouTube app or YouTube's
    servers. A TV that does not answer is given up after about 15 seconds, one
    that is still opening YouTube after 30, with the reason and **Retry**, which
    connects from the beginning. **Cancel** gives up at once. If the TV does not
-   start, playback here goes on untouched.
+   start, the video goes on here as before, unless the screen was locked meanwhile.
 4. While connected, the player shows **Playing on** and the TV's name. Its play,
    pause, seek bar, chapters, volume and mute, the mini player, the shortcuts and
    the media keys all steer the TV. Every video you open, and next and previous,
@@ -242,7 +242,8 @@ tool is needed. There are three ways to reach a TV:
 5. Open **Cast to TV** again for the remote: play, pause, ten seconds back or
    forward, and volume. **Stop on TV** ends the video there and closes the
    YouTube app where the TV allows it. **Disconnect; keep TV playing** leaves the
-   TV alone. Either way the player here takes over the TV's position, paused.
+   TV alone. Either way the player here takes over the TV's position, paused. It
+   does the same, with a message, when the TV stops playing by itself.
    Quitting YouTFast leaves the TV playing. If this device loses its network, it
    shows **Reconnecting to the TV…** and takes up the TV's video and position
    again; after some minutes it gives up.

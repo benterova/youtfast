@@ -15,6 +15,7 @@ pub mod ffi;
 mod memory;
 mod render;
 
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fmt;
 use std::sync::Arc;
@@ -180,6 +181,8 @@ pub struct Mpv {
     /// `MPV_EVENT_IDLE` so `stop_pending` waits for discrete teardown events
     /// instead of racing with demuxer/VO cleanup.
     file_started: bool,
+    /// [`Mpv::hold`]: whether to be paused once it is let go.
+    held: Cell<Option<bool>>,
 }
 
 /// How often the position is read while playing without a picture.
@@ -389,6 +392,7 @@ impl Mpv {
             position_read: None,
             stop_pending: false,
             file_started: false,
+            held: Cell::new(None),
         })
     }
 
@@ -631,7 +635,38 @@ impl Mpv {
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), Error> {
+        let paused = if self.held.get().is_some() {
+            self.held.set(Some(paused));
+            true
+        } else {
+            paused
+        };
         self.set_property("pause", if paused { "yes" } else { "no" })
+    }
+
+    /// Keeps the player silent: whatever loads or asks to play stays paused until
+    /// [`Mpv::let_go`], which then does what was asked for last.
+    pub fn hold(&self) -> Result<(), Error> {
+        if self.held.get().is_none() {
+            self.held.set(Some(self.status.paused));
+        }
+        self.set_property("pause", "yes")
+    }
+
+    pub fn let_go(&self) -> Result<(), Error> {
+        match self.held.take() {
+            Some(paused) => self.set_paused(paused),
+            None => Ok(()),
+        }
+    }
+
+    pub fn held(&self) -> bool {
+        self.held.get().is_some()
+    }
+
+    /// Whether the player is paused, or while it is held would be.
+    pub fn wants_pause(&self) -> bool {
+        self.held.get().unwrap_or(self.status.paused)
     }
 
     /// Seeks to `seconds` from the start. `exact` is for a released seek

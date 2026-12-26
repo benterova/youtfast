@@ -1724,6 +1724,9 @@ msgstr "Die TV-Wiedergabe wurde nicht bestätigt. Prüfe den TV vor einem neuen 
 msgid "This video or device cannot be sent to the TV."
 msgstr "Dieses Video oder Gerät kann nicht für die Übertragung verwendet werden."
 
+msgid "The TV stopped playing. The video is paused here."
+msgstr "Der TV hat die Wiedergabe beendet. Das Video ist hier pausiert."
+
 msgid "The TV is playing, but local playback could not be paused."
 msgstr "Der TV spielt ab, aber die lokale Wiedergabe konnte nicht pausiert werden."
 

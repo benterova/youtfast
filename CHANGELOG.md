@@ -24,6 +24,11 @@ are the distribution record.
 
 ### Fixed
 
+- No sound comes out of this device while it connects to a TV. Before, the video
+  here played on until the TV had taken it, also one opened meanwhile. While a TV
+  plays, nothing stays loaded here either.
+- When a TV stops playing by itself, YouTFast says so.
+- Waiting for the TV, or for an ad on it, no longer draws the page 30 times a second.
 - The on-screen keyboard no longer closes as soon as a text box is tapped that ends
   up behind it, as in **Link a TV with a code**: the box moves into view instead.
 - A lock file left behind by an ended session no longer makes the app believe that

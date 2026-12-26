@@ -49,7 +49,7 @@ impl App {
     }
 
     pub(super) fn toggle_pause(&mut self) {
-        if let Some(paused) = self.player.as_ref().map(|player| player.status().paused) {
+        if let Some(paused) = self.player.as_ref().map(youtfast_mpv::Mpv::wants_pause) {
             // Unpausing shows the video: in the mini player, or back
             // on its page once that was closed.
             if paused {

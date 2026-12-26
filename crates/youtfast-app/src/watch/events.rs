@@ -140,7 +140,7 @@ impl App {
                     if quick_route_may_lack(failure)
                         && let Some(player) = &mut self.player
                     {
-                        let paused = player.status().paused;
+                        let paused = player.wants_pause();
                         match player.retry_thoroughly() {
                             Ok(true) => {
                                 if paused && let Err(error) = player.set_paused(true) {

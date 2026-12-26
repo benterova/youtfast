@@ -98,6 +98,8 @@ pub struct App {
     direct_fallback: Option<watch::DirectFallback>,
     pending_local_playback: Option<watch::LocalPlayback>,
     playback_deferred: bool,
+    /// Where a video goes on that is not loaded here: it plays on a TV, or is on its way there.
+    resume_at: Option<(String, f64)>,
     bot_checked_videos: HashSet<String>,
     surface: Option<VideoSurface>,
     /// Bumped by every request; each slot remembers its latest, so a late

@@ -17,6 +17,11 @@ impl App {
     /// Retry the same video without making a second history entry or
     /// replacing its queue/source list.
     pub(crate) fn retry_playback(&mut self) {
+        self.load_again(false);
+    }
+
+    /// Loads the open video anew: where it is, or where a TV left it.
+    pub(crate) fn load_again(&mut self, paused: bool) {
         if self.casting() {
             return;
         }
@@ -24,6 +29,13 @@ impl App {
         let Some(video) = &self.state.watching else {
             return;
         };
+        let left_at = self
+            .resume_at
+            .as_ref()
+            .filter(|(id, _)| *id == video.id)
+            .map(|(_, position)| *position)
+            .or_else(|| self.state.library.resume_position(&video.id))
+            .filter(|_| !video.live);
         let local_file = (!video.live)
             .then(|| self.state.local_download_file(&video.id))
             .flatten();
@@ -36,12 +48,12 @@ impl App {
             }
             let start = if self.playback_deferred {
                 self.playback_deferred = false;
-                self.state.library.resume_position(&video.id)
+                left_at
             } else {
                 Some(player.status().position.max(0.0))
             };
             let id = video.id.clone();
-            self.queue_local_playback(&id, local_path, start, false);
+            self.queue_local_playback(&id, local_path, start, paused);
             return;
         }
         self.pending_local_playback = None;
@@ -59,10 +71,7 @@ impl App {
             watch::take_bot_check_retry(&mut self.bot_checked_videos, &video.id, &request, player);
         let result = if self.playback_deferred {
             self.playback_deferred = false;
-            let start = (!video.live)
-                .then(|| self.state.library.resume_position(&video.id))
-                .flatten();
-            player.load_with_browser_session(&video.url(), start, signed_in)
+            player.load_with_browser_session(&video.url(), left_at, signed_in)
         } else if signed_in {
             player.load_with_browser_session(
                 &video.url(),
@@ -70,8 +79,12 @@ impl App {
                 true,
             )
         } else {
-            player.reload(&video.url(), player.status().position.max(0.0), false)
+            player.reload(&video.url(), player.status().position.max(0.0), paused)
         };
+        // Nothing sounds before the file opened, which takes longer than this.
+        if paused && let Err(error) = player.set_paused(true) {
+            log::warn!("mpv: {error}");
+        }
         self.state.player_error = result.err().map(|error| error.to_string());
         self.playback_request = self.state.player_error.is_none().then(|| {
             watch::PlaybackRequest::new(

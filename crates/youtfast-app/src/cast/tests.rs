@@ -404,6 +404,7 @@ fn a_failed_start_leaves_local_playback_alone_and_can_be_retried() {
     assert_eq!(state.finish(failed), None);
     assert!(state.session.is_none() && !state.busy());
     assert_eq!(state.error, Some(Error::TimedOut));
+    assert!(state.open, "what plays here again needs a reason on screen");
     assert!(
         state
             .prepare(Action::Start(device()), Some(&video), 0.0, 1)

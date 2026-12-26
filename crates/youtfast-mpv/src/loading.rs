@@ -44,7 +44,10 @@ impl Mpv {
         self.signed_in = false;
         self.quick = false;
         self.clear_ytdl_result();
-        let options = direct_load_options(spec);
+        let options = direct_load_options(&DirectLoad {
+            paused: spec.paused || self.held(),
+            ..*spec
+        });
         self.load_with(spec.primary_url, &options)?;
         self.status.direct_stream = true;
         self.status.video_aspect = 0.0;
@@ -132,7 +135,7 @@ impl Mpv {
         self.current = Some((url.to_owned(), Some(position)));
         let mut options = format!(
             "start={position:.3},pause={}",
-            if paused { "yes" } else { "no" }
+            if paused || self.held() { "yes" } else { "no" }
         );
         if self.signed_in
             && let Some(browser) = &self.cookies_from_browser

@@ -687,3 +687,42 @@ fn a_quick_load_is_tried_once_more_by_every_route() {
         .unwrap();
     assert!(!player.retry_thoroughly().unwrap(), "signed in has all routes");
 }
+
+/// Whatever loads or asks to play while the player is held stays paused in mpv itself.
+#[test]
+fn a_held_player_never_plays_and_does_what_was_asked_last_afterwards() {
+    let _turn = instance_turn();
+    let mut player = Mpv::new(&egui::Context::default(), 1080, 0.0, Vec::new()).unwrap();
+    let paused = |player: &Mpv| player.get_flag(c"pause") == Some(true);
+    assert!(!paused(&player));
+    player.hold().unwrap();
+    assert!(paused(&player) && player.held() && !player.wants_pause());
+    player
+        .load("https://localhost.invalid/video", None)
+        .unwrap();
+    assert!(paused(&player), "a load");
+    player
+        .reload("https://localhost.invalid/video", 5.0, false)
+        .unwrap();
+    assert!(paused(&player), "a reload");
+    let spec = DirectLoad {
+        primary_url: "/nowhere.mp4",
+        audio_url: None,
+        user_agent: None,
+        sub_files: &[],
+        start: None,
+        paused: false,
+    };
+    player.load_direct(&spec).unwrap();
+    assert!(paused(&player), "a file");
+    player.set_paused(false).unwrap();
+    player.frame_step(true).unwrap();
+    assert!(paused(&player), "a press on play");
+    player.stop().unwrap();
+    player.let_go().unwrap();
+    assert!(!paused(&player) && !player.held());
+    player.hold().unwrap();
+    player.set_paused(true).unwrap();
+    player.let_go().unwrap();
+    assert!(paused(&player), "asked to stay paused meanwhile");
+}

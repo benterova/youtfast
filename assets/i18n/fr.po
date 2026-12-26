@@ -1724,6 +1724,9 @@ msgstr "La lecture sur la TV n’a pas été confirmée. Vérifiez-la avant de r
 msgid "This video or device cannot be sent to the TV."
 msgstr "Impossible de diffuser cette vidéo ou d’utiliser cet appareil."
 
+msgid "The TV stopped playing. The video is paused here."
+msgstr "La TV a arrêté la lecture. La vidéo est en pause ici."
+
 msgid "The TV is playing, but local playback could not be paused."
 msgstr "La TV lit la vidéo, mais la lecture locale n’a pas pu être mise en pause."
 

@@ -563,6 +563,14 @@ the player's own actions into TV commands, and `open_video` sends the video to
 the TV without resolving a stream. When the session ends, its position returns
 to the library and to the local player, paused.
 
+`App::casting` is true from the choice of a TV on. `App::settle_local` then holds
+the player (`Mpv::hold`): every load and every request to play stays paused inside
+`youtfast-mpv`, so no path in the app can make a sound by forgetting to ask. Once
+the TV has the video, `App::unload_local` stops the player, and nothing is
+decoded or downloaded. `Mpv::let_go` then does what was asked for last: the video
+goes on after a start that failed or was cancelled, and stays paused after a TV
+that played.
+
 The lock screen, sleep and a hidden window never change what the TV does. COSMIC's
 lock screen sends an MPRIS `Pause` to every player without an album, which it takes
 for a video nobody sees, so `now_playing` publishes the TV's name as the album while

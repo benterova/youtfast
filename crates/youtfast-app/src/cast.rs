@@ -1,7 +1,8 @@
 //! Playing on a TV. While one is connected, it plays every video opened here and
-//! the player's controls and the media keys steer it; the player on this device
-//! stays paused and gets the TV's position back afterwards.
-//! A pending handoff never pauses a different or newly opened local playback.
+//! the player's controls and the media keys steer it. From the choice of a TV
+//! on, the player on this device is held silent; once the TV has the video,
+//! nothing is loaded here. It gets the TV's position back afterwards, paused.
+//! Only a start that failed or was cancelled lets it go on as it was.
 
 use std::sync::{
     Arc,
@@ -662,6 +663,7 @@ impl State {
                         .is_some_and(|session| session.video.is_some() && !session.confirmed)
                     {
                         self.error = Some(Error::TvClosed);
+                        self.open = true;
                     }
                     return self.back();
                 }
@@ -720,6 +722,8 @@ impl State {
             return None;
         };
         if let Err(error) = result {
+            // What played here goes on; the picker says why.
+            self.open = true;
             self.error = Some(error);
             return None;
         }
@@ -808,9 +812,96 @@ impl super::App {
             .or_else(|| self.player.as_ref().map(youtfast_mpv::Mpv::status))
     }
 
-    /// Whether opening a video sends it to a TV instead of loading it here.
+    /// Whether a TV plays or is about to: videos opened go there, and nothing
+    /// is loaded or plays here.
     pub(super) fn casting(&self) -> bool {
-        self.state.cast.session.is_some()
+        self.state.cast.session.is_some() || self.state.cast.starting()
+    }
+
+    /// Holds the player here silent while a TV is in use or being connected, and
+    /// lets it go afterwards: as it was before after a start that failed, paused
+    /// after a TV that played.
+    fn settle_local(&mut self) {
+        let Some(player) = &self.player else {
+            return;
+        };
+        let result = if self.casting() {
+            let hold = if player.held() { Ok(()) } else { player.hold() };
+            if self.state.cast.session.is_some() && !player.wants_pause() {
+                hold.and_then(|()| player.set_paused(true))
+            } else {
+                hold
+            }
+        } else if player.held() {
+            let paused = player.wants_pause();
+            let result = player.let_go();
+            if self.playback_deferred {
+                self.load_again(paused);
+            }
+            result
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            log::warn!("mpv: {error}");
+        }
+    }
+
+    /// The TV has the open video: nothing of it stays loaded here, so that no
+    /// sound, decoding or download goes on.
+    fn unload_local(&mut self) {
+        self.clear_sponsor_mute();
+        self.pending_local_playback = None;
+        self.playback_request = None;
+        self.active_streams = None;
+        self.direct_fallback = None;
+        self.state.playing_local = false;
+        self.state.player_error = None;
+        self.playback_deferred = true;
+        if let Some(player) = &mut self.player
+            && let Err(error) = player.stop()
+        {
+            log::warn!("mpv: {error}");
+            self.state.notice =
+                Some("The TV is playing, but local playback could not be paused.".into());
+        }
+    }
+
+    /// Where the open video is: on the TV, here, or where it is to go on.
+    fn position(&self) -> f64 {
+        let watching = self.state.watching.as_ref();
+        if let Some(status) = self.state.cast.status(watching) {
+            return status.position;
+        }
+        match &self.player {
+            Some(player) if player.has_loaded_file() => player.status().position,
+            _ => self
+                .resume_at
+                .as_ref()
+                .filter(|(id, _)| watching.is_some_and(|video| video.id == *id))
+                .map_or(0.0, |(_, position)| *position),
+        }
+    }
+
+    /// Sends the open video to the TV just connected, which has another one or
+    /// none: it was opened meanwhile.
+    fn send_open_video(&mut self, ctx: &egui::Context) {
+        let Some(video) = self.state.watching.clone() else {
+            return;
+        };
+        let seconds = self.position();
+        self.unload_local();
+        self.state.autoplay = None;
+        self.state.playing_waiting = None;
+        self.local_playback_generation += 1;
+        self.state.cast.local_handoff = Some(self.local_playback_generation);
+        let after = self.state.after_this();
+        if let Some(request) = self.state.cast.send(&video, seconds, after)
+            && let Err(error) = self.cast_request(ctx, request)
+        {
+            self.state.cast.failed_to_send(error);
+        }
+        self.load_cast_segments(&video.id);
     }
 
     fn cast_request(&mut self, ctx: &egui::Context, request: Request) -> Result<(), Error> {
@@ -844,7 +935,14 @@ impl super::App {
             }
             _ => {}
         }
-        let position = self.shown_status().map_or(0.0, |status| status.position);
+        let position = self.position();
+        // A new try ends the connection; should it fail, the video goes on from here.
+        if action == Action::Retry
+            && self.state.cast.session.is_some()
+            && let Some(video) = &self.state.watching
+        {
+            self.resume_at = Some((video.id.clone(), position));
+        }
         let Some(mut request) = self.state.cast.prepare(
             action,
             self.state.watching.as_ref(),
@@ -861,6 +959,7 @@ impl super::App {
         if let Err(error) = self.cast_request(ctx, request) {
             self.state.cast.failed_to_send(error);
         }
+        self.settle_local();
     }
 
     /// Sends the video just opened to the TV in use, unless the TV is where
@@ -968,26 +1067,10 @@ impl super::App {
                     generation,
                     self.local_playback_generation,
                 ) {
-                    if let Some(player) = &self.player
-                        && player.set_paused(true).is_err()
-                    {
-                        self.state.notice = Some(
-                            "The TV is playing, but local playback could not be paused.".into(),
-                        );
-                    }
-                } else if let Some(video) = self.state.watching.clone() {
+                    self.unload_local();
+                } else {
                     // Another video was opened while the TV was starting.
-                    let seconds = self.shown_status().map_or(0.0, |status| status.position);
-                    self.with_player(|player| player.set_paused(true));
-                    self.local_playback_generation += 1;
-                    self.state.cast.local_handoff = Some(self.local_playback_generation);
-                    let after = self.state.after_this();
-                    if let Some(request) = self.state.cast.send(&video, seconds, after)
-                        && let Err(error) = self.cast_request(ctx, request)
-                    {
-                        self.state.cast.failed_to_send(error);
-                    }
-                    self.load_cast_segments(&video.id);
+                    self.send_open_video(ctx);
                 }
             }
             Outcome::Follow(id) => {
@@ -1007,15 +1090,9 @@ impl super::App {
                         .set_position(&video.id, position, duration);
                     self.save_library();
                 }
-                if self.state.watching.as_ref().map(|open| &open.id) != Some(&video.id) {
-                    return;
-                }
-                if self.playback_deferred {
-                    self.retry_playback();
-                } else {
-                    self.with_player(|player| player.seek_to(position, true));
-                }
+                self.resume_at = Some((video.id, position));
                 self.with_player(|player| player.set_paused(true));
+                self.settle_local();
                 self.state.cast.local_handoff = Some(self.local_playback_generation);
             }
             Outcome::Linked(tv) => {
@@ -1050,10 +1127,27 @@ impl super::App {
             .flat_map(|worker| worker.poll())
             .collect();
         for reply in replies {
+            let ended = matches!(reply, Reply::Ended);
             if let Some(outcome) = self.state.cast.finish(reply) {
+                if ended && self.state.cast.error.is_none() {
+                    self.state.notice =
+                        Some("The TV stopped playing. The video is paused here.".into());
+                }
                 self.cast_outcome(ctx, outcome);
             }
         }
+        // Joined without a video, and one was opened meanwhile.
+        if self.state.watching.is_some()
+            && self
+                .state
+                .cast
+                .session
+                .as_ref()
+                .is_some_and(|session| session.video.is_none())
+        {
+            self.send_open_video(ctx);
+        }
+        self.settle_local();
         let now = Instant::now();
         if let Some(request) = self.state.cast.after_sleep(now, SystemTime::now())
             && let Err(error) = self.cast_request(ctx, request)

@@ -87,6 +87,7 @@ impl App {
         }
         self.pending_local_playback = None;
         self.playback_deferred = false;
+        self.resume_at = None;
         self.local_playback_generation += 1;
         log::debug!("opening video");
         self.playback_report = history_sync::PlaybackReport::default();
@@ -119,7 +120,8 @@ impl App {
         } else {
             None
         };
-        let can_demote = outgoing_id.is_some()
+        let can_demote = !casting
+            && outgoing_id.is_some()
             && outgoing_loaded
             && !outgoing_live
             && !self.backend.memory_pressure();
@@ -356,8 +358,13 @@ impl App {
                 if let Err(error) = player.stop() {
                     log::warn!("mpv: {error}");
                 }
+                // Should no TV take it, it starts here as it would have.
+                if let Err(error) = player.set_paused(restore_paused) {
+                    log::warn!("mpv: {error}");
+                }
                 self.playback_request = None;
                 self.playback_deferred = true;
+                self.resume_at = start.map(|start| (video.id.clone(), start));
                 self.state.playing_local = false;
                 self.state.player_error = None;
             } else if promoted_warm {

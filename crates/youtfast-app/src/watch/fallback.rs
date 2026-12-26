@@ -71,7 +71,7 @@ impl App {
         let Some(player) = &mut self.player else {
             return false;
         };
-        let paused = player.status().paused;
+        let paused = player.wants_pause();
         let retried = player.retry_signed_in().unwrap_or_else(|error| {
             log::warn!("mpv: {error}");
             false

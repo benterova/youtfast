@@ -103,6 +103,10 @@ impl Mpv {
 
     /// One frame ahead or back, pausing: the `.` and `,` keys.
     pub fn frame_step(&self, forward: bool) -> Result<(), Error> {
+        // mpv plays for a moment to get there.
+        if self.held() {
+            return Ok(());
+        }
         self.command(&[if forward {
             "frame-step"
         } else {

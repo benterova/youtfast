@@ -151,7 +151,7 @@ impl App {
                     .then_some(status.position);
                 PlaybackSnapshot {
                     position,
-                    paused: status.paused,
+                    paused: player.wants_pause(),
                     audio_only: self.state.audio_only,
                     manual_speed: self.speed_manual.then_some(status.speed),
                 }

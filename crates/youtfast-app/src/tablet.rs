@@ -126,6 +126,10 @@ impl App {
         self.print_stats(now);
         self.notice_tick(ctx, now);
         let locked = self.session.locked();
+        if locked && !self.state.tablet.locked && self.casting() {
+            // Should the TV not take the video, it does not start behind the lock screen.
+            self.with_player(|player| player.set_paused(true));
+        }
         let (playing, picture) = playing(&self.state, self.player.as_ref());
         let tick = tick(self.state.tablet.locked, locked, hidden, playing, picture);
         self.state.tablet.locked = locked;
