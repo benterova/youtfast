@@ -301,6 +301,7 @@ pub(crate) fn fixture(page: &str) -> State {
                 0,
             );
             state.cast.finish(Reply::Started {
+                attempt: 1,
                 device,
                 video: state.watching.as_ref().map(|video| video.id.clone()),
                 result: Ok(()),
@@ -407,7 +408,13 @@ impl eframe::App for Demo {
                             }
                             Request::Queue { .. } => Reply::Queued(Ok(())),
                             Request::Refresh => Reply::Refreshed,
-                            Request::Start { device, videos, .. } => Reply::Started {
+                            Request::Start {
+                                attempt,
+                                device,
+                                videos,
+                                ..
+                            } => Reply::Started {
+                                attempt,
                                 device,
                                 video: videos.into_iter().next(),
                                 result: Ok(()),

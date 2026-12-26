@@ -29,6 +29,12 @@ are the distribution record.
 - A lock file left behind by an ended session no longer makes the app believe that
   the screen is locked.
 - Videos published by several channels together show their channel again.
+- Connecting to a TV no longer hangs on **Waiting for the TV…**. A TV that lists a
+  YouTube app which is gone gets it opened again, one that is waking up or has a new
+  address is waited for and looked for, and YouTube requests without an answer are
+  made again on a new connection. The dialog says what it waits for, and after a
+  failure offers **Retry**. While casting, a lost connection is made again and keeps
+  the TV's video and position. Giving up and choosing a TV again starts at once.
 - Locking the tablet no longer pauses the video on the TV while casting, and after a
   sleep the app asks the TV for its state and position at once.
 

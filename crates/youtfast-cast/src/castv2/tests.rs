@@ -83,7 +83,7 @@ fn broken_messages_are_refused_and_unknown_fields_skipped() {
 #[tokio::test]
 async fn an_open_youtube_is_joined_without_a_launch_and_pings_are_answered() {
     let (mut channel, mut tv) = pair().await;
-    let (screen, ()) = tokio::join!(channel.open_youtube(), async {
+    let (screen, ()) = tokio::join!(channel.open_youtube(false, &|| {}), async {
         let (_, request) = tv.heard().await;
         assert_eq!(request["type"], "GET_STATUS");
         tv.says(HEARTBEAT, json!({"type": "PING"})).await;
@@ -111,7 +111,7 @@ async fn an_open_youtube_is_joined_without_a_launch_and_pings_are_answered() {
 #[tokio::test]
 async fn a_tv_without_youtube_open_launches_it_and_waits_for_its_transport() {
     let (mut channel, mut tv) = pair().await;
-    let (screen, ()) = tokio::join!(channel.open_youtube(), async {
+    let (screen, ()) = tokio::join!(channel.open_youtube(false, &|| {}), async {
         let (_, request) = tv.heard().await;
         tv.answers(
             &request,
@@ -139,7 +139,7 @@ async fn a_tv_without_youtube_open_launches_it_and_waits_for_its_transport() {
 #[tokio::test(start_paused = true)]
 async fn youtube_is_asked_again_until_it_listens() {
     let (mut channel, mut tv) = pair().await;
-    let (screen, ()) = tokio::join!(channel.open_youtube(), async {
+    let (screen, ()) = tokio::join!(channel.open_youtube(false, &|| {}), async {
         let (_, request) = tv.heard().await;
         tv.answers(&request, youtube()).await;
         tv.heard().await;
@@ -158,7 +158,7 @@ async fn youtube_is_asked_again_until_it_listens() {
 #[tokio::test]
 async fn a_tv_that_refuses_youtube_says_so() {
     let (mut channel, mut tv) = pair().await;
-    let (screen, ()) = tokio::join!(channel.open_youtube(), async {
+    let (screen, ()) = tokio::join!(channel.open_youtube(false, &|| {}), async {
         let (_, request) = tv.heard().await;
         tv.answers(&request, json!([])).await;
         let (_, request) = tv.heard().await;
@@ -247,7 +247,7 @@ async fn oversized_and_closed_channels_end_the_wait() {
 #[tokio::test]
 async fn only_local_addresses_are_dialled() {
     assert_eq!(
-        open_youtube("8.8.8.8".parse().unwrap()).await,
+        open_youtube("8.8.8.8".parse().unwrap(), false, &|| {}).await,
         Err(Error::InvalidRequest)
     );
 }
@@ -258,5 +258,5 @@ async fn only_local_addresses_are_dialled() {
 #[ignore = "needs a Chromecast on the network"]
 async fn a_real_chromecast_opens_youtube_and_names_its_screen() {
     let host = std::env::var("YOUTFAST_TEST_TV").unwrap().parse().unwrap();
-    assert!(!open_youtube(host).await.unwrap().is_empty());
+    assert!(!open_youtube(host, false, &|| {}).await.unwrap().is_empty());
 }

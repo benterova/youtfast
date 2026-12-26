@@ -8,7 +8,7 @@ use youtfast_app::State;
 use youtfast_appearance::icons::Icon;
 use youtfast_appearance::theme;
 use youtfast_appearance::theme::Palette;
-use youtfast_cast::{Action as CastAction, Control, Device, Protocol};
+use youtfast_cast::{Action as CastAction, Control, Device, Protocol, Step};
 use youtfast_i18n::{gettext as tr, message};
 
 /// The digits of a TV code.
@@ -73,12 +73,29 @@ fn body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     ui.set_max_width((ui.ctx().content_rect().width() - 72.0).clamp(216.0, 396.0));
     if let Some(error) = state.cast.error {
         ui.colored_label(palette.accent, message(locale, error.message()));
+        if state.cast.can_retry() {
+            ui.add_space(4.0);
+            retry(ui, &palette, locale, actions);
+        }
         ui.add_space(8.0);
     }
     if state.cast.session.is_some() {
         remote(ui, state, actions);
     } else {
         picker(ui, state, actions);
+    }
+}
+
+/// Tries the same TV once more, from the beginning.
+fn retry(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    locale: youtfast_i18n::Locale,
+    actions: &mut Vec<Action>,
+) {
+    let label = tr(locale, "Retry");
+    if widgets::button(ui, palette, &label, widgets::ButtonStyle::Primary).clicked() {
+        actions.push(Action::Cast(CastAction::Retry));
     }
 }
 
@@ -99,17 +116,31 @@ fn picker(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     let raised = widgets::on_card(&palette);
     let cast = &mut state.cast;
     if cast.starting() {
-        waiting(ui, &palette, &tr(locale, "Waiting for the TV…"));
+        let doing = match cast.step {
+            None | Some(Step::Reaching) => tr(locale, "Waiting for the TV…"),
+            Some(Step::Searching) => tr(locale, "The TV does not answer. Looking for it again…"),
+            Some(Step::Opening) => tr(locale, "Opening YouTube on the TV…"),
+            Some(Step::Joining) => tr(locale, "Connecting to YouTube on the TV…"),
+        };
+        waiting(ui, &palette, &doing);
         ui.add_space(4.0);
-        note(
-            ui,
-            &palette,
-            &tr(
-                locale,
-                "If the TV shows an ad or asks who is watching, answer on the TV. This can take up to a minute.",
-            ),
-        );
-        ui.add_space(8.0);
+        if cast.slow() {
+            let why = if cast.step == Some(Step::Joining) {
+                tr(
+                    locale,
+                    "YouTube's servers are slow to answer. Check the internet connection of this device, or try again.",
+                )
+            } else {
+                tr(
+                    locale,
+                    "This takes longer than usual. Check that the TV is on and what it shows, or try again.",
+                )
+            };
+            note(ui, &palette, &why);
+            ui.add_space(8.0);
+            retry(ui, &palette, locale, actions);
+        }
+        ui.add_space(4.0);
         if widgets::button(
             ui,
             &palette,
@@ -387,7 +418,12 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
         .min_size(egui::vec2(0.0, tall));
         ui.add(button).clicked()
     };
-    ui.add_enabled_ui(!busy, |ui| {
+    let when_free = |ui: &mut egui::Ui, label: &'static str, strong: bool| {
+        ui.add_enabled_ui(!busy, |ui| command(ui, label, strong))
+            .inner
+    };
+    // Leaving the TV works at any time, also while it is asked to stop.
+    ui.scope(|ui| {
         widgets::card(ui, &palette, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
@@ -395,7 +431,9 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                         .font(theme::semibold(14.5))
                         .color(palette.text),
                 );
-                let (label, color) = if session.video.is_none() {
+                let (label, color) = if session.lost {
+                    ("Reconnecting to the TV…", palette.warning)
+                } else if session.video.is_none() {
                     ("Connected", palette.green)
                 } else if !session.confirmed {
                     ("Loading on the TV…", palette.warning)
@@ -417,6 +455,18 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                         .truncate(),
                     )
                     .on_hover_text(&video.title);
+                    if session.slow() {
+                        note(
+                            ui,
+                            &palette,
+                            &tr(
+                                locale,
+                                "The TV has not started the video. Open YouTube on the TV or answer what it asks, or try again.",
+                            ),
+                        );
+                        ui.add_space(4.0);
+                        retry(ui, &palette, locale, actions);
+                    }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
@@ -430,7 +480,7 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                             ("−10 s on TV", Control::Rewind),
                             ("+10 s on TV", Control::Forward),
                         ] {
-                            if command(ui, label, false) {
+                            if when_free(ui, label, false) {
                                 actions.push(Action::Cast(CastAction::Control(control)));
                             }
                         }
@@ -445,7 +495,7 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                     ("TV volume −", Control::VolumeDown),
                     ("TV volume +", Control::VolumeUp),
                 ] {
-                    if command(ui, label, false) {
+                    if when_free(ui, label, false) {
                         actions.push(Action::Cast(CastAction::Control(control)));
                     }
                 }
@@ -453,7 +503,7 @@ fn remote(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                if command(ui, "Stop on TV", true) {
+                if when_free(ui, "Stop on TV", true) {
                     actions.push(Action::Cast(CastAction::Control(Control::Stop)));
                 }
                 if command(ui, "Disconnect; keep TV playing", false) {
@@ -670,6 +720,7 @@ mod tests {
                 .cast
                 .prepare(CastAction::Start(device()), state.watching.as_ref(), 0.0, 1);
             state.cast.finish(Reply::Started {
+                attempt: 1,
                 device: device(),
                 video: Some("abcdefghijk".into()),
                 result: Ok(()),
@@ -849,6 +900,56 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_start_offers_a_retry_and_a_pending_stop_can_be_left() {
+        let ctx = egui::Context::default();
+        let mut state = fixture();
+        let size = egui::vec2(900.0, 800.0);
+        let mut actions = Vec::new();
+        let mut press = |state: &mut State, label: &str| {
+            actions.clear();
+            render(&ctx, state, size, vec![], &mut actions);
+            render(&ctx, state, size, vec![], &mut actions);
+            let labels = render(&ctx, state, size, vec![], &mut actions);
+            let at = labels
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .1;
+            click(&ctx, state, at, &mut actions);
+            actions.clone()
+        };
+        let start = |state: &mut State, attempt, result| {
+            let action = if attempt == 1 {
+                CastAction::Start(device())
+            } else {
+                CastAction::Retry
+            };
+            let video = state.watching.clone();
+            state.cast.prepare(action, video.as_ref(), 0.0, 1);
+            state.cast.finish(Reply::Started {
+                attempt,
+                device: device(),
+                video: Some("abcdefghijk".into()),
+                result,
+            });
+        };
+        start(&mut state, 1, Err(Error::NotReachable));
+        assert_eq!(
+            press(&mut state, "Retry"),
+            [Action::Cast(CastAction::Retry)]
+        );
+        start(&mut state, 2, Ok(()));
+        state.cast.open = true;
+        let stop = CastAction::Control(Control::Stop);
+        state.cast.prepare(stop, None, 0.0, 1);
+        assert!(state.cast.busy());
+        assert_eq!(
+            press(&mut state, "Disconnect; keep TV playing"),
+            [Action::Cast(CastAction::Disconnect)]
+        );
+    }
+
+    #[test]
     fn link_tv_stays_clickable_without_scrolling_at_typical_sizes() {
         // The app's own faces decide the real line heights; without them
         // the test fonts are short enough to hide the clipped section.
@@ -921,6 +1022,7 @@ mod tests {
             .cast
             .prepare(CastAction::Start(device()), state.watching.as_ref(), 0.0, 1);
         state.cast.finish(Reply::Started {
+            attempt: 1,
             device: device(),
             video: Some("abcdefghijk".into()),
             result: Ok(()),

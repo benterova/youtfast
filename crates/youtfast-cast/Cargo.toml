@@ -13,6 +13,7 @@ youtfast-core.workspace = true
 youtfast-youtube.workspace = true
 egui.workspace = true
 if-addrs.workspace = true
+log.workspace = true
 mdns-sd.workspace = true
 quick-xml.workspace = true
 rand.workspace = true

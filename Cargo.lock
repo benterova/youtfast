@@ -6321,6 +6321,7 @@ version = "0.14.0"
 dependencies = [
  "egui",
  "if-addrs",
+ "log",
  "mdns-sd",
  "quick-xml 0.42.0",
  "rand",

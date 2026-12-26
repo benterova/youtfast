@@ -134,13 +134,20 @@ fn a_dragged_slider_replaces_only_its_own_kind() {
 async fn commands_without_a_connected_tv_or_to_a_public_address_send_nothing() {
     let gate = RequestGate::default();
     let mut connected = None;
+    let (outgoing, _replies) = mpsc::channel();
+    let outgoing = Outgoing {
+        ctx: egui::Context::default(),
+        outgoing,
+    };
     let mut start = async |device, video: &str| {
         let request = Request::Start {
+            attempt: 1,
+            fresh: false,
             device,
             videos: vec![video.into()],
             seconds: 0,
         };
-        match execute(request, &mut connected, &gate).await {
+        match execute(request, &mut connected, &gate, &outgoing).await {
             Reply::Started { result, .. } => result,
             _ => panic!("wrong reply"),
         }
@@ -156,7 +163,7 @@ async fn commands_without_a_connected_tv_or_to_a_public_address_send_nothing() {
         control: Control::Pause,
     };
     assert!(matches!(
-        execute(request, &mut None, &gate).await,
+        execute(request, &mut None, &gate, &outgoing).await,
         Reply::Controlled {
             result: Err(Error::ConnectionExpired),
             ..
@@ -186,13 +193,20 @@ fn a_tv_that_never_answers_can_be_given_up() {
     let worker = Worker::start(egui::Context::default(), RequestGate::default()).unwrap();
     worker
         .send(Request::Start {
+            attempt: 1,
+            fresh: false,
             device: cast("192.168.7.9", "Silent TV"),
             videos: vec!["abcdefghijk".into()],
             seconds: 0,
         })
         .unwrap();
     std::thread::sleep(Duration::from_secs(1));
-    assert!(worker.poll().next().is_none(), "the TV did not answer");
+    assert!(
+        worker
+            .poll()
+            .all(|reply| matches!(reply, Reply::Step { .. })),
+        "the TV did not answer"
+    );
     worker.send(Request::Disconnect).unwrap();
     std::thread::sleep(Duration::from_secs(1));
     let replies: Vec<_> = worker.poll().collect();

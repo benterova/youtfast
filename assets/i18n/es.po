@@ -1634,6 +1634,45 @@ msgstr "Buscando televisores…"
 msgid "Waiting for the TV…"
 msgstr "Esperando a la TV…"
 
+msgid "The TV does not answer. Looking for it again…"
+msgstr "La TV no responde. Buscándola de nuevo…"
+
+msgid "Opening YouTube on the TV…"
+msgstr "Abriendo YouTube en la TV…"
+
+msgid "Connecting to YouTube on the TV…"
+msgstr "Conectando con YouTube en la TV…"
+
+msgid "Reconnecting to the TV…"
+msgstr "Reconectando con la TV…"
+
+msgid "YouTube's servers are slow to answer. Check the internet connection of this device, or try again."
+msgstr "Los servidores de YouTube tardan en responder. Comprueba la conexión a Internet de este dispositivo o inténtalo de nuevo."
+
+msgid "This takes longer than usual. Check that the TV is on and what it shows, or try again."
+msgstr "Tarda más de lo normal. Comprueba que la TV esté encendida y qué muestra, o inténtalo de nuevo."
+
+msgid "The TV has not started the video. Open YouTube on the TV or answer what it asks, or try again."
+msgstr "La TV no ha iniciado el vídeo. Abre YouTube en la TV, responde a lo que pregunte o inténtalo de nuevo."
+
+msgid "The TV does not answer. Turn it on and check that it is on the same Wi-Fi network."
+msgstr "La TV no responde. Enciéndela y comprueba que esté en la misma red Wi-Fi."
+
+msgid "The TV did not open YouTube in time. Check the TV and try again."
+msgstr "La TV no abrió YouTube a tiempo. Comprueba la TV e inténtalo de nuevo."
+
+msgid "YouTube on the TV does not answer. Close it on the TV, then try again."
+msgstr "YouTube en la TV no responde. Ciérralo en la TV e inténtalo de nuevo."
+
+msgid "YouTube's servers do not answer. Check the internet connection of this device."
+msgstr "Los servidores de YouTube no responden. Comprueba la conexión a Internet de este dispositivo."
+
+msgid "YouTube no longer knows this TV. Link it with a new code."
+msgstr "YouTube ya no reconoce esta TV. Vincúlala con un código nuevo."
+
+msgid "YouTube was closed on the TV."
+msgstr "YouTube se cerró en la TV."
+
 msgid "−10 s on TV"
 msgstr "−10 s en la TV"
 
@@ -1717,9 +1756,6 @@ msgstr "No se aceptó el código de TV. Revisa el código que muestra la TV e in
 
 msgid "This TV does not report its volume. Use the TV remote for volume."
 msgstr "Esta TV no informa su volumen. Usa el mando de la TV para el volumen."
-
-msgid "If the TV shows an ad or asks who is watching, answer on the TV. This can take up to a minute."
-msgstr "Si la TV muestra un anuncio o pregunta quién está viendo, responde en la TV. Puede tardar hasta un minuto."
 
 msgid "Link a TV with a code"
 msgstr "Vincular una TV con un código"

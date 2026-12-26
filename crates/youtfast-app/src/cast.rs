@@ -8,7 +8,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant, SystemTime};
-use youtfast_cast::{Action, Control, Device, Error, Playback, Protocol, Reply, Request, Worker};
+use youtfast_cast::{
+    Action, Control, Device, Error, Playback, Protocol, Reply, Request, Step, Worker,
+};
 use youtfast_core::model::{Segment, SegmentAction, SponsorBehavior, SponsorCategories, Video};
 use youtfast_mpv::Status;
 use youtfast_storage::settings::LinkedTv;
@@ -24,6 +26,9 @@ const SWITCH: Duration = Duration::from_secs(20);
 /// device counts as having slept.
 const SLEPT: Duration = Duration::from_secs(5);
 
+/// After this long the user is told what is waited for, and can try again.
+const SLOW: Duration = Duration::from_secs(12);
+
 #[derive(Default)]
 pub struct State {
     pub open: bool,
@@ -36,6 +41,13 @@ pub struct State {
     /// The TVs the search under way found. They replace the list when it ends.
     found: Option<Vec<Device>>,
     pending: Option<Pending>,
+    /// Counts the starts: only the answer to the last one counts.
+    attempt: u64,
+    /// What the start under way waits for, and since when it is under way.
+    pub step: Option<Step>,
+    since: Option<Instant>,
+    /// The TV of the last start until it worked, for another try.
+    tried: Option<Device>,
     local_handoff: Option<u64>,
     /// The next video opened is the one the TV already plays.
     following: bool,
@@ -59,6 +71,10 @@ pub struct Session {
     pub video: Option<Video>,
     /// The TV said that it plays this video.
     pub confirmed: bool,
+    /// The connection is being made again. The TV plays on.
+    pub lost: bool,
+    /// When the video was sent.
+    sent: Instant,
     /// The TV's playback in the terms of the player here, for its controls.
     pub status: Status,
     /// When `status.position` was right.
@@ -74,6 +90,8 @@ impl Session {
             device,
             video: None,
             confirmed: false,
+            lost: false,
+            sent: now,
             status: Status {
                 volume: 50.0,
                 speed: 1.0,
@@ -92,6 +110,7 @@ impl Session {
     /// Another video is on its way to the TV.
     fn show(&mut self, video: Option<Video>, seconds: f64, now: Instant) {
         self.confirmed = false;
+        self.sent = now;
         self.status.title = video.as_ref().map(|video| video.title.clone());
         self.status.duration = video
             .as_ref()
@@ -107,6 +126,11 @@ impl Session {
         self.position_from = None;
         self.at = now;
         self.video = video;
+    }
+
+    /// The TV took the video and has not shown it for a while.
+    pub fn slow(&self) -> bool {
+        self.video.is_some() && !self.confirmed && self.sent.elapsed() >= SLOW
     }
 
     /// Whether the position on the TV moves by itself now.
@@ -129,6 +153,7 @@ impl Session {
     /// Takes in what the TV said. Returns the video it changed to by itself.
     fn hear(&mut self, playback: &Playback, now: Instant) -> Option<String> {
         self.tick(now);
+        self.lost = playback.lost;
         if let Some(volume) = playback.volume
             && self.volume_from.is_none_or(|from| now >= from)
         {
@@ -321,6 +346,16 @@ impl State {
         matches!(self.pending, Some(Pending::Start { .. }))
     }
 
+    /// The start under way takes longer than most.
+    pub fn slow(&self) -> bool {
+        self.starting() && self.since.is_some_and(|since| since.elapsed() >= SLOW)
+    }
+
+    /// Whether the last start failed and can be tried again.
+    pub fn can_retry(&self) -> bool {
+        self.error.is_some() && self.tried.is_some() && self.session.is_none() && !self.busy()
+    }
+
     pub fn scanning(&self) -> bool {
         self.found.is_some() || matches!(self.pending, Some(Pending::Find))
     }
@@ -357,11 +392,25 @@ impl State {
     ) -> Option<Request> {
         if matches!(
             action,
-            Action::Disconnect | Action::Control(_) | Action::Start(_)
+            Action::Disconnect | Action::Control(_) | Action::Start(_) | Action::Retry
         ) {
             self.cancel_pending_sponsor_check();
         }
         let now = Instant::now();
+        let retry = action == Action::Retry;
+        let action = if retry {
+            // Nothing of the last try is used again.
+            let device = self
+                .session
+                .take()
+                .map(|session| session.device)
+                .or(self.tried.take())?;
+            self.pending = None;
+            youtfast_cast::add_device(&mut self.devices, device.clone());
+            Action::Start(device)
+        } else {
+            action
+        };
         let request = match action {
             Action::Open => {
                 self.open = true;
@@ -387,6 +436,7 @@ impl State {
                     return None;
                 };
                 self.pending = Some(Pending::Find);
+                self.tried = None;
                 Request::FindYouTube(host)
             }
             Action::Link(code) => {
@@ -394,6 +444,7 @@ impl State {
                     return None;
                 }
                 self.pending = Some(Pending::Find);
+                self.tried = None;
                 Request::Link(code)
             }
             Action::Forget(device) => {
@@ -401,7 +452,7 @@ impl State {
                 return None;
             }
             Action::Start(device) => {
-                if self.busy() || !self.knows(&device) {
+                if self.busy() || !(retry || self.knows(&device)) {
                     return None;
                 }
                 let seconds = match watching {
@@ -415,7 +466,13 @@ impl State {
                     seconds,
                     generation,
                 });
+                self.attempt += 1;
+                self.step = None;
+                self.since = Some(now);
+                self.tried = Some(device.clone());
                 Request::Start {
+                    attempt: self.attempt,
+                    fresh: true,
                     device,
                     videos: watching.iter().map(|video| video.id.clone()).collect(),
                     seconds: seconds as u32,
@@ -435,9 +492,12 @@ impl State {
                     control,
                 }
             }
+            // Became a start above.
+            Action::Retry => return None,
             Action::Disconnect => {
                 self.session = None;
                 self.pending = None;
+                self.tried = None;
                 Request::Disconnect
             }
         };
@@ -474,7 +534,10 @@ impl State {
         self.error = None;
         let mut videos = vec![video.id.clone()];
         videos.extend(after);
+        self.attempt += 1;
         Some(Request::Start {
+            attempt: self.attempt,
+            fresh: false,
             device: session.device.clone(),
             videos,
             seconds: seconds as u32,
@@ -573,10 +636,18 @@ impl State {
                     Err(error) => self.error = Some(error),
                 }
             }
+            Reply::Step { attempt, step } => {
+                if attempt == self.attempt {
+                    self.step = Some(step);
+                }
+            }
+            // An answer to a start that was given up or replaced.
+            Reply::Started { attempt, .. } if attempt != self.attempt => {}
             Reply::Started {
                 device,
                 video: id,
                 result,
+                ..
             } => return self.started(device, id, result, now),
             Reply::Playback(playback) => {
                 let session = self.session.as_mut()?;
@@ -585,6 +656,13 @@ impl State {
             Reply::Ended => {
                 // While the next video starts, the answer to that decides.
                 if !self.starting() {
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.video.is_some() && !session.confirmed)
+                    {
+                        self.error = Some(Error::TvClosed);
+                    }
                     return self.back();
                 }
             }
@@ -621,11 +699,14 @@ impl State {
         now: Instant,
     ) -> Option<Outcome> {
         if !self.starting() {
-            // A video opened while connected. Only the last one counts.
-            let session = self.session.as_ref()?;
-            let current = session.device == device
-                && session.video.as_ref().map(|video| &video.id) == id.as_ref();
-            let error = result.err().filter(|_| current)?;
+            // A video opened while connected.
+            let session = self.session.as_mut()?;
+            // The TV may have been found at a new address.
+            session.device = device;
+            let error = result.err()?;
+            // Shown with the choice to try again.
+            self.tried = Some(session.device.clone());
+            self.open = true;
             let back = self.back();
             self.error = Some(error);
             return back;
@@ -642,6 +723,7 @@ impl State {
             self.error = Some(error);
             return None;
         }
+        self.tried = None;
         self.open = false;
         self.session = Some(Session::new(
             device,
@@ -980,7 +1062,7 @@ impl super::App {
         }
         if let Some(session) = &mut self.state.cast.session {
             session.tick(now);
-            if session.moves() {
+            if session.moves() || !session.confirmed {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }

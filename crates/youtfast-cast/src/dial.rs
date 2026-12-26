@@ -134,7 +134,7 @@ async fn status(client: &Client, endpoint: &Url) -> Result<AppInfo, Error> {
         .header("Origin", ORIGIN)
         .send()
         .await
-        .map_err(|_| Error::NoYouTube)?;
+        .map_err(|_| Error::NotReachable)?;
     if !response.status().is_success() {
         return Err(Error::NoYouTube);
     }
@@ -310,7 +310,7 @@ async fn launch_at(client: &Client, endpoint: &Url) -> Result<String, Error> {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    Err(Error::Unconfirmed)
+    Err(Error::NotOpened)
 }
 
 pub(super) async fn stop(endpoint: &Url, host: IpAddr) -> Result<(), Error> {
@@ -417,6 +417,35 @@ pub(super) async fn discover(found: impl Fn(Device)) -> Result<(), Error> {
     }
     // Without either way to search, an empty list would be a lie.
     announced.await.unwrap_or(Err(Error::Unavailable))
+}
+
+/// The same TV at another address: a new lease from the router, or a list from
+/// before the TV moved to another network. A name two TVs share decides nothing.
+pub(super) async fn locate(device: &Device) -> Option<Device> {
+    let found = std::sync::Mutex::new(Vec::new());
+    let add = |device: Device| {
+        if let Ok(mut found) = found.lock() {
+            found.push(device);
+        }
+    };
+    #[cfg(test)]
+    if let Some(devices) = super::place::found() {
+        devices.into_iter().for_each(&add);
+        return same(device, &found.into_inner().unwrap());
+    }
+    discover(add).await.ok()?;
+    same(device, &found.into_inner().ok()?)
+}
+
+fn same(device: &Device, found: &[Device]) -> Option<Device> {
+    let mut hosts = HashSet::new();
+    let mut named = found.iter().filter(|other| {
+        other.name == device.name
+            && std::mem::discriminant(&other.protocol) == std::mem::discriminant(&device.protocol)
+            && hosts.insert(other.host)
+    });
+    let other = named.next()?;
+    (named.next().is_none() && other.host != device.host).then(|| other.clone())
 }
 
 struct Abort(tokio::task::AbortHandle);

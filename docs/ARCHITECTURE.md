@@ -66,7 +66,7 @@ All paths below are relative to [`crates/`](../crates/).
 | `youtfast-ui` | `frame`: shell with `topbar`, `sidebar`, `shortcuts` and `toast`; `palette`: command palette modal; `player`, `watch`, `downloads`, `library`, `widgets`, `settings`, `account`: presentation; `tablet`: the touch interface, with `tablet::gesture` (what a finger on the video means) and `tablet::journey` (where the video is between page, corner and full screen); `motion`: transitions, which move and fade shapes already painted in this frame or copied from an earlier one and ask for frames only while something moves; `bench`: frame-cost harness |
 | `youtfast-app` | `App`: runtime handles; `state`, `snapshots`, `history_cache`, `listing_caches`: view state; `lifecycle`, `frame`, `events`, `apply`: startup, frame loop, backend events and actions; `loading`, `watch`, `downloads`, `selection`, `accounts`, `notifications`, `player`, `images`, `dearrow`, `device_sync`, `now_playing` |
 | `youtfast-backend` | `lib`: interface handle; `protocol`: `Command`, `Event`, `Slot`; `runtime` and `context`: worker startup and shared state; `dispatch`: task ordering; `commands/`: routing and domain handlers; `loading`: deadlines and cancellation; `recommendations`: For you candidates; `sessions`: account changes; `persistence`: background writers and final saves; `downloads`: signed-out download queue manager; `sync`: direct peer-to-peer device library listener and client |
-| `youtfast-cast` | `src/lib.rs`: requests and their worker; `castv2`: Google Cast channel; `dial`: discovery/app lifecycle; `lounge`: YouTube on TV transport |
+| `youtfast-cast` | `src/lib.rs`: requests and their worker; `connect`: from a tap to the video on the TV, with the time limit and the way on of each step; `castv2`: Google Cast channel; `dial`: discovery/app lifecycle; `lounge`: YouTube on TV transport |
 | `youtfast-youtube` | `backoff`: shared request circuit; `innertube`: data/account API; `ytdlp`: extraction JSON; `download`: signed-out yt-dlp runner, line parser and progress tracker; `extras`: captions/storyboards; `thumbs`: bounded image cache; `sponsorblock`: segments; `dearrow`: community titles/thumbnails |
 | `youtfast-logic` | `alerts`, `history`, `recommend`, `video_tabs`, `warm_pool`: pure decisions over application data |
 | `youtfast-storage` | `library`, `settings`, `downloads`, `recommendations`, `account`, `takeout`, `backup`, `sync`, `paths`: persistence, disposable local recommendation cache, credentials, imports, exports and device sync |
@@ -542,6 +542,12 @@ flowchart LR
     Lounge --> Linked[Paired YouTube on TV screen]
     Hint[Samsung AirPlay advert] -. Discovery hint only .-> DIAL
 ```
+
+A start or a disconnect replaces whatever the worker is doing, and each start has
+a number, so that an answer to an earlier try is never taken for this one. The
+local log gets the stage of a start and its time in fixed words (`connect::note`,
+`diagnostics::controlled`), never a name, address or identifier. The tests in
+`scenarios.rs` run the worker against a stand-in TV (`castv2/stand_in.rs`).
 
 The worker is outside the interface and InnerTube session runtime. Discovery
 alone never starts playback, and an AirPlay advert never authorizes AirPlay
