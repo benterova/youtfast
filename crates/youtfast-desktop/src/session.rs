@@ -3,8 +3,7 @@
 //! Both run on threads of their own, so a slow bus never holds a frame. Without logind (a test, another system) the
 //! screen counts as unlocked and nothing else changes.
 
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +14,7 @@ use zbus::zvariant::{OwnedFd, OwnedObjectPath};
 
 const LOGIN: &str = "org.freedesktop.login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
+const SEAT: &str = "org.freedesktop.login1.Seat";
 const SESSION: &str = "org.freedesktop.login1.Session";
 const SAVER: &str = "org.freedesktop.ScreenSaver";
 
@@ -38,7 +38,7 @@ impl Session {
         if let Some(folder) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
             let seen = locked.clone();
             spawn("lock marker", move || {
-                if let Err(error) = watch_marker(&folder, &seen, &*wake) {
+                if let Err(error) = watch_marker(&folder, || this_session(&folder), &seen, &*wake) {
                     log::info!("the lock screen's marker is not watched: {error}");
                 }
             });
@@ -109,7 +109,13 @@ fn watch(locked: &AtomicBool, wake: &impl Fn()) -> zbus::Result<()> {
 
 /// Follows the file COSMIC's lock screen keeps while it is up. After the passcode it removes the file and opens the
 /// desktop but asks logind for nothing, so no `Unlock` signal comes: only this tells that the screen is free again.
-fn watch_marker(folder: &Path, locked: &AtomicBool, wake: &impl Fn()) -> std::io::Result<()> {
+/// `session` says which session is on the screen now.
+fn watch_marker(
+    folder: &Path,
+    session: impl Fn() -> Option<String>,
+    locked: &AtomicBool,
+    wake: &impl Fn(),
+) -> std::io::Result<()> {
     use rustix::fs::inotify;
     let events = inotify::init(inotify::CreateFlags::CLOEXEC)?;
     inotify::add_watch(
@@ -122,7 +128,7 @@ fn watch_marker(folder: &Path, locked: &AtomicBool, wake: &impl Fn()) -> std::io
             wake();
         }
     };
-    if has_marker(folder) {
+    if has_marker(folder, &session) {
         set(true);
     }
     let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
@@ -133,22 +139,62 @@ fn watch_marker(folder: &Path, locked: &AtomicBool, wake: &impl Fn()) -> std::io
         if name.is_some_and(is_marker)
             || event.events().contains(inotify::ReadFlags::QUEUE_OVERFLOW)
         {
-            set(has_marker(folder));
+            set(has_marker(folder, &session));
         }
     }
 }
 
-fn has_marker(folder: &Path) -> bool {
-    std::fs::read_dir(folder).is_ok_and(|files| {
-        files
-            .flatten()
-            .any(|file| is_marker(OsStr::as_bytes(&file.file_name())))
-    })
+/// Whether the lock screen of this session is up. A session that ended while it was locked leaves its file behind, so
+/// the others do not count. When nobody can tell which session this is, any file does.
+fn has_marker(folder: &Path, session: impl Fn() -> Option<String>) -> bool {
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    let markers: Vec<_> = files
+        .flatten()
+        .map(|file| file.file_name())
+        .filter(|name| is_marker(name.as_bytes()))
+        .collect();
+    !markers.is_empty()
+        && session().is_none_or(|id| {
+            let own = format!("cosmic-greeter-{id}.lock");
+            markers.iter().any(|name| name.as_bytes() == own.as_bytes())
+        })
 }
 
 /// `cosmic-greeter-<session>.lock`
 fn is_marker(name: &[u8]) -> bool {
     name.starts_with(b"cosmic-greeter-") && name.ends_with(b".lock")
+}
+
+/// The number of the session on the screen when it is this user's (the owner of `folder`), otherwise of the one this
+/// app belongs to.
+fn this_session(folder: &Path) -> Option<String> {
+    let user = std::fs::metadata(folder).ok()?.uid();
+    on_screen(user)
+        .inspect_err(|error| log::debug!("logind does not name the session: {error}"))
+        .ok()
+        .flatten()
+        .or_else(|| std::env::var("XDG_SESSION_ID").ok())
+        .filter(|id| !id.is_empty())
+}
+
+fn on_screen(user: u32) -> zbus::Result<Option<String>> {
+    let bus = Connection::system()?;
+    let seat = Proxy::new(&bus, LOGIN, "/org/freedesktop/login1/seat/seat0", SEAT)?;
+    if let Ok((id, path)) = seat.get_property::<(String, OwnedObjectPath)>("ActiveSession")
+        && !id.is_empty()
+        && Proxy::new(&bus, LOGIN, &path, SESSION)?
+            .get_property::<(u32, OwnedObjectPath)>("User")
+            .is_ok_and(|(owner, _)| owner == user)
+    {
+        return Ok(Some(id));
+    }
+    let manager = Proxy::new(&bus, LOGIN, "/org/freedesktop/login1", MANAGER)?;
+    let path: OwnedObjectPath = manager.call("GetSession", &("auto",))?;
+    Proxy::new(&bus, LOGIN, &path, SESSION)?
+        .get_property("Id")
+        .map(Some)
 }
 
 /// What a signal of the session says about the lock.
@@ -230,12 +276,19 @@ mod tests {
         let (seen, watched) = (locked.clone(), folder.clone());
         let (woken, wakes) = channel();
         spawn("marker test", move || {
-            let _ = watch_marker(&watched, &seen, &|| woken.send(()).unwrap());
+            let _ = watch_marker(&watched, || Some("1".into()), &seen, &|| {
+                woken.send(()).unwrap()
+            });
         });
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let wait = || wakes.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let wait = || {
+            wakes
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+        };
         let marker = folder.join("cosmic-greeter-1.lock");
         std::fs::write(folder.join("wayland-1.lock"), "").unwrap();
+        std::fs::write(folder.join("cosmic-greeter-57.lock"), "").unwrap();
         std::fs::write(&marker, "").unwrap();
         wait();
         assert!(locked.load(Ordering::Relaxed));
@@ -244,6 +297,24 @@ mod tests {
         assert!(!locked.load(Ordering::Relaxed));
         assert!(wakes.try_recv().is_err(), "other files do not count");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_marker_left_by_an_ended_session_does_not_lock() {
+        let folder = std::env::temp_dir().join(format!("youtfast-stale-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mark = |id| folder.join(format!("cosmic-greeter-{id}.lock"));
+        let now = |id: &str| Some(id.to_owned());
+        assert!(!has_marker(&folder, || None));
+        std::fs::write(mark(1), "").unwrap();
+        assert!(!has_marker(&folder, || now("57")), "left by session 1");
+        assert!(!has_marker(&folder, || now("11")));
+        assert!(has_marker(&folder, || now("1")));
+        assert!(has_marker(&folder, || None), "nobody knows the session");
+        std::fs::write(mark(57), "").unwrap();
+        assert!(has_marker(&folder, || now("57")));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(!has_marker(&folder, || now("57")));
     }
 
     #[test]

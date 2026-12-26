@@ -26,6 +26,8 @@ are the distribution record.
 
 - The on-screen keyboard no longer closes as soon as a text box is tapped that ends
   up behind it, as in **Link a TV with a code**: the box moves into view instead.
+- A lock file left behind by an ended session no longer makes the app believe that
+  the screen is locked.
 - Videos published by several channels together show their channel again.
 - Locking the tablet no longer pauses the video on the TV while casting, and after a
   sleep the app asks the TV for its state and position at once.
