@@ -82,7 +82,9 @@ pub fn text_input(
     if let Some(limit) = config.char_limit {
         edit = edit.char_limit(limit);
     }
-    child.add_sized(inner.size(), edit)
+    let field = child.add_sized(inner.size(), edit);
+    crate::typing::follow(ui, &field, config.password);
+    field
 }
 
 /// Text edit identity, sizing, and optional embedded submit button.
@@ -196,6 +198,7 @@ pub fn search_field_with_submit(
             .vertical_align(egui::Align::Center)
             .desired_width(field_rect.width()),
     );
+    crate::typing::follow(ui, &response, false);
     let search_center = pos2(rect.left() + 20.0, rect.center().y);
     let submitted = if let Some(label) = submit_label {
         let button = Rect::from_center_size(

@@ -769,6 +769,57 @@ mod tests {
     }
 
     #[test]
+    fn the_code_box_stays_in_sight_when_the_keyboard_takes_half_the_screen() {
+        for (before, after) in [((1280.0, 800.0), 428.0), ((800.0, 1280.0), 908.0)] {
+            for id in ["cast-code-input", "cast-ip-input"] {
+                let ctx = egui::Context::default();
+                let mut state = fixture();
+                let mut actions = Vec::new();
+                let (wide, high) = before;
+                for _ in 0..3 {
+                    render(
+                        &ctx,
+                        &mut state,
+                        egui::vec2(wide, high),
+                        vec![],
+                        &mut actions,
+                    );
+                }
+                ctx.memory_mut(|m| m.request_focus(egui::Id::new(id)));
+                render(
+                    &ctx,
+                    &mut state,
+                    egui::vec2(wide, high),
+                    vec![],
+                    &mut actions,
+                );
+                let mut labels = Vec::new();
+                for _ in 0..4 {
+                    labels = render(
+                        &ctx,
+                        &mut state,
+                        egui::vec2(wide, after),
+                        vec![],
+                        &mut actions,
+                    );
+                }
+                let button = if id == "cast-ip-input" {
+                    "Find TV"
+                } else {
+                    "Link TV"
+                };
+                // What the scroll area clips is not painted.
+                let at = labels.iter().find(|(text, _)| text == button);
+                let at = at
+                    .unwrap_or_else(|| panic!("{button} is out of sight at {after}"))
+                    .1;
+                assert!(at.y < after - 10.0, "{button} at {at} of {after}");
+                assert!(ctx.memory(|m| m.has_focus(egui::Id::new(id))));
+            }
+        }
+    }
+
+    #[test]
     fn a_linked_tv_can_be_forgotten_and_a_start_cancelled() {
         let ctx = egui::Context::default();
         let mut state = fixture();

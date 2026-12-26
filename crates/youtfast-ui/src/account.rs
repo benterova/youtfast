@@ -707,7 +707,7 @@ fn field(
             Stroke::new(1.0, Color32::TRANSPARENT),
         )
     };
-    ui.add(
+    let field = ui.add(
         TextEdit::singleline(text)
             .id(id)
             .desired_width(width)
@@ -721,7 +721,9 @@ fn field(
                     .corner_radius(CornerRadius::same(RADIUS))
                     .inner_margin(Margin::symmetric(12, 8)),
             ),
-    )
+    );
+    crate::typing::follow(ui, &field, false);
+    field
 }
 
 #[cfg(test)]

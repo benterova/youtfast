@@ -49,6 +49,7 @@ pub(super) fn transcript(
                     .hint_text(tr(locale, "Search transcript"))
                     .desired_width(ui.available_width()),
             );
+            crate::typing::follow(ui, &field, false);
             crate::keys::focus_filter(ui, &field);
             match &extras.transcript {
                 Err(error) => {

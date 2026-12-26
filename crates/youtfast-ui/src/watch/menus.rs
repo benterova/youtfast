@@ -268,6 +268,7 @@ pub(super) fn save_menu(ui: &mut Ui, state: &State, watching: &Video, actions: &
                         .hint_text(tr(locale, "New playlist").as_ref())
                         .desired_width(150.0),
                 );
+                crate::typing::follow(ui, &input, false);
                 let can_create = has_capacity && !draft.trim().is_empty();
                 let enter = input.lost_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Enter))

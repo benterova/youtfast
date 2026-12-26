@@ -1730,6 +1730,9 @@ msgstr "En la TV, abre YouTube, luego Configuración y Vincular con código de T
 msgid "Playing on {tv}"
 msgstr "Reproduciendo en {tv}"
 
+msgid "Paste"
+msgstr "Pegar"
+
 msgid "Link TV"
 msgstr "Vincular TV"
 msgid "Choose which buttons the sidebar shows and in what order. The number keys 1 to 9 follow the buttons as shown. Account and Settings always stay."

@@ -20,9 +20,12 @@ are the distribution record.
   autoplay by itself. Afterwards the video can go on here from the TV's position.
 - Cast from the tablet interface: the button is in the top bar and the player.
 - TVs linked with a code stay in the list until you forget them.
+- Hold a finger on any text box and choose **Paste**.
 
 ### Fixed
 
+- The on-screen keyboard no longer closes as soon as a text box is tapped that ends
+  up behind it, as in **Link a TV with a code**: the box moves into view instead.
 - Videos published by several channels together show their channel again.
 - Locking the tablet no longer pauses the video on the TV while casting, and after a
   sleep the app asks the TV for its state and position at once.

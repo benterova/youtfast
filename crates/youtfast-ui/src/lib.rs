@@ -32,6 +32,7 @@ mod sidebar;
 mod tablet;
 mod toast;
 mod topbar;
+mod typing;
 mod video_tabs;
 mod watch;
 mod widgets;
@@ -67,6 +68,7 @@ pub fn frame(
     surface: Option<&VideoSurface>,
     actions: &mut Vec<Action>,
 ) {
+    typing::speak(ui.ctx(), state.settings.language);
     if state.tablet.on {
         show_tablet(ui, state, status, surface, actions);
     } else {

@@ -197,6 +197,7 @@ fn interface_font_picker(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                     .hint_text(tr(locale, "Search fonts"))
                     .desired_width(f32::INFINITY),
             );
+            crate::typing::follow(ui, &field, false);
             if field.changed() {
                 ui.data_mut(|d| d.insert_temp(search, typed.clone()));
             }
