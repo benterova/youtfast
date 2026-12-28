@@ -28,6 +28,25 @@ fn previous_stays_inside_the_source_list() {
 }
 
 #[test]
+fn behind_a_locked_screen_only_chosen_videos_follow() {
+    let mut state = State {
+        watching: Some(video("a")),
+        up_next: vec![video("a"), video("b")],
+        ..State::default()
+    };
+    state.settings.autoplay = true;
+    state.tablet.locked = true;
+    assert!(state.autoplay_allowed(), "the list goes on");
+    state.watching = Some(video("b"));
+    assert!(!state.autoplay_allowed(), "a suggestion does not start");
+    state.queue.push(video("c"));
+    assert!(state.autoplay_allowed(), "the queue goes on");
+    state.queue.clear();
+    state.tablet.locked = false;
+    assert!(state.autoplay_allowed(), "unlocked, suggestions follow");
+}
+
+#[test]
 fn short_navigation_keeps_shorts_unless_the_user_explicitly_queued_a_video() {
     let mut a = video("short-a");
     a.short = true;

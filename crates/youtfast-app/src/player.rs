@@ -332,10 +332,25 @@ impl State {
             && !self.watching.as_ref().is_some_and(|v| self.loops_short(v))
             && !self.playback_loop
             && (self.settings.autoplay || !self.queue.is_empty())
+            // Suggestions never end. Behind a locked screen only what was chosen plays on, so that the tablet can sleep.
+            && !(self.tablet.locked && self.listed_next().is_none())
     }
 
     /// Picks the queue's first video, then the next source row, then a related video.
     pub fn next_video(&self) -> Option<&Video> {
+        let id = self.watching.as_ref().map(|video| video.id.as_str());
+        let shorts = self.watching.as_ref().is_some_and(|v| self.loops_short(v));
+        self.listed_next().or_else(|| {
+            self.details
+                .ready()?
+                .related
+                .iter()
+                .find(|video| Some(video.id.as_str()) != id && (!shorts || video.short))
+        })
+    }
+
+    /// The next video of the queue or of the list that the current one was started from.
+    fn listed_next(&self) -> Option<&Video> {
         if let Some(first) = self.queue.first() {
             return Some(first);
         }
@@ -349,13 +364,6 @@ impl State {
         self.up_next[start..]
             .iter()
             .find(|video| !shorts || video.short)
-            .or_else(|| {
-                self.details
-                    .ready()?
-                    .related
-                    .iter()
-                    .find(|video| Some(video.id.as_str()) != id && (!shorts || video.short))
-            })
     }
 
     /// Picks the previous row in the current video's source list.
