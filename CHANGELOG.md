@@ -34,6 +34,8 @@ are the distribution record.
 - Waiting for the TV, or for an ad on it, no longer draws the page 30 times a second.
 - The on-screen keyboard no longer closes as soon as a text box is tapped that ends
   up behind it, as in **Link a TV with a code**: the box moves into view instead.
+- Locking the tablet no longer pauses a video: its sound goes on, without pictures, until
+  it ends. Only a Short, which would begin again for ever, pauses.
 - A lock file left behind by an ended session no longer makes the app believe that
   the screen is locked.
 - Videos published by several channels together show their channel again.

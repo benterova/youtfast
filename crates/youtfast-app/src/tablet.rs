@@ -77,11 +77,12 @@ struct Tick {
     awake: bool,
 }
 
-/// `was_locked` is the lock at the last tick, `picture` whether the open file has or would have one.
-fn tick(was_locked: bool, locked: bool, hidden: bool, playing: bool, picture: bool) -> Tick {
-    // A locked screen pauses a video, as a phone does. Sound alone goes on. What the lock screen's own play button
-    // starts afterwards plays on, without pictures.
-    let pause = locked && !was_locked && playing && picture;
+/// `was_locked` is the lock at the last tick, `picture` whether the open file has or would have one, `endless` whether it
+/// is a Short that begins again by itself.
+fn tick(was_locked: bool, locked: bool, hidden: bool, playing: bool, picture: bool, endless: bool) -> Tick {
+    // What plays goes on behind a locked screen, without pictures. Only a Short stops: it would begin again for ever and
+    // keep the tablet from sleeping. The lock screen's own play button still starts it.
+    let pause = locked && !was_locked && playing && picture && endless;
     let seen = !locked && !hidden;
     Tick {
         pause,
@@ -131,10 +132,11 @@ impl App {
             self.with_player(|player| player.set_paused(true));
         }
         let (playing, picture) = playing(&self.state, self.player.as_ref());
-        let tick = tick(self.state.tablet.locked, locked, hidden, playing, picture);
+        let endless = self.state.watching.as_ref().is_some_and(|video| self.state.loops_short(video));
+        let tick = tick(self.state.tablet.locked, locked, hidden, playing, picture, endless);
         self.state.tablet.locked = locked;
         if tick.pause {
-            eprintln!("youtfast: paused, the screen locked");
+            eprintln!("youtfast: a Short paused, the screen locked");
             self.with_player(|player| player.set_paused(true));
         }
         if let Some(player) = &mut self.player
@@ -325,47 +327,26 @@ mod tests {
     }
 
     #[test]
-    fn locking_pauses_a_video_but_not_sound_alone() {
-        let video = tick(false, true, false, true, true);
-        assert_eq!(
-            video,
-            Tick {
-                pause: true,
-                unseen: true,
-                awake: false
-            }
-        );
-        let sound = tick(false, true, false, true, false);
-        assert_eq!(
-            sound,
-            Tick {
-                pause: false,
-                unseen: true,
-                awake: false
-            }
-        );
-    }
-
-    #[test]
-    fn play_on_the_lock_screen_goes_on_without_pictures() {
-        assert_eq!(
-            tick(true, true, false, true, true),
-            Tick {
-                pause: false,
-                unseen: true,
-                awake: false
-            }
-        );
+    fn behind_a_locked_screen_only_the_pictures_stop() {
+        let goes_on = Tick {
+            pause: false,
+            unseen: true,
+            awake: false,
+        };
+        assert_eq!(tick(false, true, false, true, true, false), goes_on, "a video");
+        assert_eq!(tick(false, true, false, true, false, false), goes_on, "sound alone");
+        assert!(tick(false, true, false, true, true, true).pause, "a Short never ends");
+        assert_eq!(tick(true, true, false, true, true, true), goes_on, "started on the lock screen");
     }
 
     #[test]
     fn the_screen_stays_on_only_for_a_video_that_plays_in_sight() {
-        assert!(tick(false, false, false, true, true).awake);
-        assert!(!tick(false, false, false, false, true).awake, "paused");
-        assert!(!tick(false, false, false, true, false).awake, "sound alone");
-        assert!(!tick(false, false, true, true, true).awake, "hidden");
+        assert!(tick(false, false, false, true, true, false).awake);
+        assert!(!tick(false, false, false, false, true, false).awake, "paused");
+        assert!(!tick(false, false, false, true, false, false).awake, "sound alone");
+        assert!(!tick(false, false, true, true, true, false).awake, "hidden");
         assert!(
-            tick(false, false, true, true, true).unseen,
+            tick(false, false, true, true, true, false).unseen,
             "a hidden window needs no pictures"
         );
     }
