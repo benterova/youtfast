@@ -8,7 +8,7 @@ use youtfast_i18n::{Locale, format as trf, gettext as tr};
 
 use super::overlays::bubble;
 use super::{Mode, control_button, remember_control_focus};
-use youtfast_app::player::{LIVE_BEHIND, at_live_edge, captions_offered, speed_label};
+use youtfast_app::player::{at_live_edge, captions_offered, speed_label};
 use youtfast_app::{Action, PlayerMenu, State};
 use youtfast_appearance::icons::Icon;
 use youtfast_appearance::theme;
@@ -518,8 +518,7 @@ pub(super) fn chapter_at(state: &State, seconds: f64) -> Option<&str> {
 /// behind.
 fn live_badge(ui: &mut Ui, state: &State, status: &Status, actions: &mut Vec<Action>) {
     let locale: Locale = state.settings.language;
-    let edge = status.duration.max(status.cached_until);
-    let behind = edge > 0.0 && edge - status.position > LIVE_BEHIND;
+    let behind = status.behind_live().is_some();
     let width = ui.available_width().clamp(24.0, 86.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
     remember_control_focus(&response);
@@ -554,6 +553,30 @@ fn live_badge(ui: &mut Ui, state: &State, status: &Status, actions: &mut Vec<Act
     }
 }
 
+/// The least that a live stream must keep for a seek bar, in seconds. One that cannot be rewound keeps some 30.
+const REWINDS: f64 = 90.0;
+
+/// Whether a live stream can be rewound.
+pub(super) fn live_rewinds(status: &Status) -> bool {
+    status.seekable && status.live_end() - status.live_start() > REWINDS
+}
+
+/// From where to where the seek bar goes, on the player's clock.
+pub(super) fn timeline(live: bool, status: &Status) -> (f64, f64) {
+    if live {
+        // The newest part has not loaded yet: at the edge the bar is full.
+        let end = status.live_end();
+        let usual = youtfast_app::player::LIVE_DELAY + 3.0;
+        let end = match status.behind_live() {
+            Some(_) => (end - usual).max(status.position),
+            None => status.position.max(status.live_start()),
+        };
+        (status.live_start(), end)
+    } else {
+        (0.0, status.duration)
+    }
+}
+
 /// The seek bar: a thin rounded track, played in `accent`, buffered in
 /// white, cut at each chapter and marked with SponsorBlock's segments; it
 /// thickens under the pointer, and a bubble over it names the time and the
@@ -569,9 +592,11 @@ pub(super) fn seek_bar(
     remember_control_focus(&response);
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("timeline-keyboard-focus"), response.id));
-    let duration = status.duration;
+    // Of a live stream, what can still be played: both ends move along with time.
+    let (first, last) = timeline(state.watching_live(), status);
+    let duration = last - first;
     let at_pointer = |pointer: egui::Pos2| {
-        f64::from(((pointer.x - rect.left()) / rect.width()).clamp(0.0, 1.0)) * duration
+        first + f64::from(((pointer.x - rect.left()) / rect.width()).clamp(0.0, 1.0)) * duration
     };
     if duration > 0.0 {
         let pointer = response.interact_pointer_pos().map(at_pointer);
@@ -617,7 +642,7 @@ pub(super) fn seek_bar(
     let track = Rect::from_center_size(rect.center(), vec2(rect.width(), thickness));
     let x_at = |seconds: f64| {
         let fraction = if duration > 0.0 {
-            (seconds / duration).clamp(0.0, 1.0) as f32
+            ((seconds - first) / duration).clamp(0.0, 1.0) as f32
         } else {
             0.0
         };
@@ -633,11 +658,11 @@ pub(super) fn seek_bar(
     };
     painter.rect_filled(track, radius, Color32::from_white_alpha(60));
     painter.rect_filled(
-        span(0.0, status.cached_until),
+        span(first, status.cached_until),
         radius,
         Color32::from_white_alpha(110),
     );
-    painter.rect_filled(span(0.0, position), radius, state.palette.accent);
+    painter.rect_filled(span(first, position), radius, state.palette.accent);
     for segment in &state.segments {
         if state
             .settings
@@ -675,6 +700,11 @@ pub(super) fn seek_bar(
     }
     if active && let Some(pointer) = response.hover_pos().or(response.interact_pointer_pos()) {
         let seconds = at_pointer(pointer);
+        if state.watching_live() {
+            let text = format!("−{}", util::duration((last - seconds).max(0.0)));
+            bubble(ui, pos2(pointer.x, rect.top() - 6.0), &text);
+            return;
+        }
         let mut text = util::duration(seconds);
         if let Some(chapter) = chapter_at(state, seconds) {
             text = format!("{chapter}\n{text}");

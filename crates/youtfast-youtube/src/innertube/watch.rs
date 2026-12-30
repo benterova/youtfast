@@ -34,6 +34,25 @@ pub async fn details(rp: &Client, id: &str) -> Result<Details, String> {
     Ok(parse_details(&page, id))
 }
 
+fn is_to_come(published: &str) -> bool {
+    published.starts_with("Scheduled for") || published.starts_with("Premieres ")
+}
+
+#[test]
+fn a_stream_to_come_is_not_live() {
+    let page = |date: &str| {
+        json!({ "contents": { "videoPrimaryInfoRenderer": {
+            "viewCount": { "videoViewCountRenderer": { "isLive": true } },
+            "dateText": { "simpleText": date },
+        } } })
+    };
+    let live = |date| parse_details(&page(date), "aaaaaaaaaaa").live;
+    assert!(live("Started streaming 16 hours ago"));
+    assert!(live("Premiere in progress. Started 3 minutes ago"));
+    assert!(!live("Scheduled for Jan 3, 2027"));
+    assert!(!live("Premieres Jan 3, 2027"));
+}
+
 pub fn parse_details(page: &Value, id: &str) -> Details {
     let mut primary: Option<&Value> = None;
     let mut secondary: Option<&Value> = None;
@@ -180,6 +199,8 @@ pub fn parse_details(page: &Value, id: &str) -> Details {
     let published =
         primary.and_then(|p| text(p.get("dateText")).or_else(|| text(p.get("relativeDateText"))));
     let published_date = published.as_deref().and_then(parse_date_text);
+    // The page of a stream or premiere to come counts those who wait as watching.
+    let live = live && !published.as_deref().is_some_and(is_to_come);
 
     let description = secondary
         .and_then(|s| {

@@ -3,7 +3,7 @@
 
 use super::{
     AUTOPLAY_AFTER, App, Command, Duration, Instant, Mpv, OSD_FOR, SUGGEST_AFTER, SponsorBehavior,
-    SponsorCategory, Video, at_live_edge, base_language, caption_languages, focus,
+    SponsorCategory, Video, at_live_edge, base_language, LIVE_DELAY, LIVE_JUMP, live_target, LiveLost, LIVE_REOPENED, caption_languages, focus,
     pause_closed_pip, pick_subtitle, pip_viewport_id, pip_window_size, reorder_queue, speed_label,
     watch,
 };
@@ -73,13 +73,11 @@ impl App {
             self.playback_deferred = false;
             player.load_with_browser_session(&video.url(), left_at, signed_in)
         } else if signed_in {
-            player.load_with_browser_session(
-                &video.url(),
-                Some(player.status().position.max(0.0)),
-                true,
-            )
+            let place = super::place(video.live, player.status());
+            player.load_with_browser_session(&video.url(), place, true)
         } else {
-            player.reload(&video.url(), player.status().position.max(0.0), paused)
+            let place = super::place(video.live, player.status());
+            player.reload(&video.url(), place, paused)
         };
         // Nothing sounds before the file opened, which takes longer than this.
         if paused && let Err(error) = player.set_paused(true) {
@@ -277,21 +275,157 @@ impl App {
         }
     }
 
-    /// A live stream, back to the newest part mpv has.
+    /// A live stream, back to its edge. What the player has loaded may be old: it stops loading while it is paused.
     pub(crate) fn go_live(&mut self) {
         let Some(status) = self.player.as_ref().map(Mpv::status) else {
             return;
         };
-        // mpv's duration of a live stream is its edge, as far as loaded.
-        let edge = status.duration.max(status.cached_until);
-        if edge > 0.0 {
-            let reset_speed = (status.speed - 1.0).abs() >= 0.01;
-            self.with_player(|player| player.seek_to((edge - 3.0).max(0.0), false));
-            if reset_speed {
-                self.with_player(|player| player.set_speed(1.0));
+        if self.casting() {
+            return;
+        }
+        if status.idle || !status.seekable || self.live_lost.is_some() {
+            // It did not open, stopped, or cannot be rewound: only opening it leads to the newest part.
+            if !status.buffering {
+                self.open_live_edge();
             }
-            self.with_player(|player| player.set_paused(false));
+            return;
+        }
+        let behind = status.behind_live().is_some();
+        let target = (status.live_end() - LIVE_DELAY).max(0.0);
+        self.state.tablet.fast = None;
+        self.state.seek_preview = None;
+        if (status.speed - 1.0).abs() >= 0.01 {
+            self.with_player(|player| player.set_speed(1.0));
+        }
+        // Only what is loaded can be reached in this stream, and that is old.
+        if behind && status.kept_from.is_some() && target > status.duration.max(status.cached_until) {
+            self.open_live_edge();
             self.show_osd("Live".to_owned());
+            return;
+        }
+        if behind {
+            self.with_player(|player| player.seek_to(target, false));
+            self.live_jump = Some(Instant::now());
+        }
+        self.with_player(|player| player.set_paused(false));
+        self.show_osd("Live".to_owned());
+    }
+
+    /// Opens a live stream anew at its edge.
+    fn open_live_edge(&mut self) {
+        // One that did not get there this way is asked for from the start.
+        let quickly = self.live_reopened.is_none_or(|at| at.elapsed() > LIVE_REOPENED);
+        self.live_reopened = Some(Instant::now());
+        self.live_jump = None;
+        if quickly && self.reopen_live() {
+            self.live_jump = self.live_reopened;
+            return;
+        }
+        if let Some(player) = &mut self.player {
+            player.forget_live_place();
+        }
+        self.load_again(false);
+    }
+
+    fn reopen_live(&mut self) -> bool {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+        let Ok(request) = self.backend.begin_playback(true) else {
+            return false;
+        };
+        if !player.open_live_again().unwrap_or_else(|error| {
+            log::warn!("mpv: {error}");
+            false
+        }) {
+            return false;
+        }
+        self.state.player_error = None;
+        self.direct_fallback = Some(watch::DirectFallback::at_live_edge(player.load_id()));
+        self.playback_request = Some(watch::PlaybackRequest::new(
+            player.load_id(),
+            request,
+            Instant::now(),
+            self.backend.context(),
+        ));
+        true
+    }
+
+    /// A live stream came to its end by itself. Opened anew and at its end once more, it is over.
+    pub(crate) fn live_stopped(&mut self, now: Instant) {
+        let over = self.live_lost.is_none()
+            && self
+                .live_reopened
+                .is_some_and(|at| now.duration_since(at) < LIVE_REOPENED);
+        if over {
+            if let Some(video) = &mut self.state.watching {
+                video.live = false;
+            }
+            self.show_osd("The live stream has ended".to_owned());
+        } else if self.live_lost.is_none() {
+            self.live_lost = LiveLost::again(None, now);
+        }
+    }
+
+    /// Opens a live stream anew after the connection was lost, until it plays.
+    fn check_live_lost(&mut self, ctx: &egui::Context) {
+        let Some(lost) = self.live_lost else { return };
+        if !self.state.watching_live() || self.casting() {
+            self.live_lost = None;
+            return;
+        }
+        // Each try counts until its answer is there.
+        let loading = self
+            .player
+            .as_ref()
+            .is_some_and(|player| !player.has_loaded_file());
+        if loading && self.state.player_error.is_none() {
+            return;
+        }
+        let playing = self.player.as_ref().is_some_and(Mpv::is_playing);
+        if playing && self.state.player_error.is_none() {
+            self.live_lost = None;
+            return;
+        }
+        let left = lost.next.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            ctx.request_repaint_after(left);
+            return;
+        }
+        self.live_lost = LiveLost::again(self.live_lost, Instant::now());
+        self.open_live_edge();
+    }
+
+    /// Whether the last jump to the edge arrived. If not, because the parts between are gone or the connection was, the
+    /// stream is opened anew.
+    fn check_live_jump(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.live_jump else { return };
+        let Some(status) = self.player.as_ref().map(Mpv::status) else {
+            return;
+        };
+        let left = LIVE_JUMP.saturating_sub(at.elapsed());
+        if !left.is_zero() {
+            ctx.request_repaint_after(left);
+        } else if !self.state.watching_live() || status.paused {
+            self.live_jump = None;
+        } else if status.idle || status.behind_live().is_some() {
+            self.open_live_edge();
+        } else {
+            self.live_jump = None;
+        }
+    }
+
+    /// A seek in a live stream: at most to its edge, at least to the oldest part that is left.
+    pub(crate) fn seek_live(&mut self, seconds: f64, exact: bool) {
+        let Some(status) = self.player.as_ref().map(Mpv::status) else {
+            return;
+        };
+        match live_target(status, seconds) {
+            Some(target) => {
+                self.live_jump = None;
+                self.with_player(|player| player.seek_to(target, exact));
+            }
+            None => self.go_live(),
         }
     }
 
@@ -501,6 +635,12 @@ impl App {
         else {
             return;
         };
+        let live = self.state.watching_live();
+        if let Some(player) = &mut self.player {
+            player.set_live(live);
+        }
+        self.check_live_jump(ctx);
+        self.check_live_lost(ctx);
         if live_edge && (speed - 1.0).abs() >= 0.01 {
             self.with_player(|player| player.set_speed(1.0));
         }

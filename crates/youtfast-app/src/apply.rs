@@ -181,6 +181,9 @@ impl App {
                     .player
                     .as_ref()
                     .is_some_and(|player| player.status().seekable) => {}
+            Action::SeekTo { seconds, exact } if self.state.watching_live() => {
+                self.seek_live(seconds, exact);
+            }
             Action::SeekTo { seconds, exact } => {
                 self.with_player(|player| player.seek_to(seconds, exact));
                 self.media.seeked(seconds);

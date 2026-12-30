@@ -73,6 +73,13 @@ impl App {
     }
 
     pub(super) fn seek_by(&mut self, seconds: f64) {
+        if self.state.watching_live() {
+            let position = self.player.as_ref().map(|player| player.status().position);
+            if let Some(position) = position {
+                self.seek_live(position + seconds, true);
+            }
+            return;
+        }
         self.show_osd(if seconds < 0.0 {
             format!("−{:.0} s", -seconds)
         } else {

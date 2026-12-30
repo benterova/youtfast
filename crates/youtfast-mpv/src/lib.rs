@@ -35,7 +35,7 @@ pub use formats::set_smooth;
 pub use loading::DirectLoad;
 use loading::raw_options;
 use tracks::Tracks;
-pub use tracks::{Status, Subtitle};
+pub use tracks::{LiveEdge, Status, Subtitle};
 
 /// The streams mpv asks yt-dlp for. "Best" is bounded by the format sort
 /// [`Mpv::set_max_resolution`] sets.
@@ -174,6 +174,10 @@ pub struct Mpv {
     /// The position is polled also while the picture is seen, and when it was read last.
     coarse_position: bool,
     position_read: Option<std::time::Instant>,
+    /// When it was last asked how much of a live stream is kept.
+    kept_read: Option<std::time::Instant>,
+    live: bool,
+    seeks_live: Option<bool>,
     /// [`Mpv::stop`] was called; emit [`Event::Idle`] and trim the C heap once
     /// mpv finishes tearing down any active file.
     stop_pending: bool,
@@ -185,6 +189,24 @@ pub struct Mpv {
     held: Cell<Option<bool>>,
 }
 
+/// `7.1.6-0+deb13u1` and `n8.0` are versions, `N-12345-gabc` is one of the newest.
+fn seeks_in_live(version: &str) -> bool {
+    let number = version.trim_start_matches('n');
+    let major = number.split(['.', '-']).next().unwrap_or_default();
+    major.parse::<u32>().is_ok_and(|major| major >= 8) || number.starts_with("N-")
+}
+
+#[test]
+fn ffmpeg_seeks_in_live_streams_since_version_8() {
+    assert!(!seeks_in_live("7.1.6-0+deb13u1"));
+    assert!(!seeks_in_live("n7.1"));
+    assert!(seeks_in_live("n8.0.1"));
+    assert!(seeks_in_live("N-120000-gabcdef"));
+    assert!(!seeks_in_live(""));
+}
+
+/// How often it is read how much of a live stream is kept.
+const KEPT_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 /// How often the position is read while playing without a picture.
 const POSITION_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 /// The same while nobody can see it.
@@ -390,6 +412,9 @@ impl Mpv {
             position_polled: false,
             coarse_position: false,
             position_read: None,
+            kept_read: None,
+            live: false,
+            seeks_live: None,
             stop_pending: false,
             file_started: false,
             held: Cell::new(None),
@@ -437,6 +462,10 @@ impl Mpv {
         self.status.buffering = true;
         self.status.position = 0.0;
         self.status.duration = 0.0;
+        self.status.cached_until = 0.0;
+        self.status.live_edge = None;
+        self.status.kept_from = None;
+        self.status.fell_behind = false;
         self.status.seekable = false;
         self.stop_pending = false;
         self.command(args)?;
@@ -496,6 +525,14 @@ impl Mpv {
             }
         }
         self.set_position_polled(self.polled())
+    }
+
+    /// Whether what plays is a live stream, of which it is then followed how much is kept.
+    pub fn set_live(&mut self, live: bool) {
+        self.live = live;
+        if !live {
+            self.status.kept_from = None;
+        }
     }
 
     /// Whether nothing plays that a seek would interrupt.
@@ -845,6 +882,23 @@ impl Mpv {
                     egui::ViewportId::ROOT,
                 );
             }
+        }
+        self.status.follow_live(std::time::SystemTime::now());
+        if self.live
+            && self.playback_events.active
+            && self.kept_read.is_none_or(|at| at.elapsed() >= KEPT_EVERY)
+        {
+            self.kept_read = Some(std::time::Instant::now());
+            // mpv says of every stream from yt-dlp that it can be sought in. FFmpeg before 8 cannot in a live one.
+            let sought_in = self.seeks_live.unwrap_or_else(|| {
+                let version = self.get_property("ffmpeg-version").unwrap_or_default();
+                seeks_in_live(&version)
+            });
+            self.seeks_live = Some(sought_in);
+            self.status.kept_from = (!sought_in)
+                .then(|| self.get_property("demuxer-cache-state"))
+                .flatten()
+                .and_then(|state| tracks::first_kept(&state));
         }
         // If `stop()` ran while no file had started (already idle, or a quick
         // `load -> stop` cancelled the queued playlist entry before

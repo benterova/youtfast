@@ -229,9 +229,10 @@ const OSD_FOR: Duration = Duration::from_millis(900);
 const AUTOPLAY_AFTER: Duration = Duration::from_secs(8);
 /// How long typing pauses before suggestions are asked for.
 const SUGGEST_AFTER: Duration = Duration::from_millis(250);
-/// Further behind its edge than this, a live stream offers to go back to
-/// it. mpv plays some 10 to 25 seconds behind the newest segment.
-pub const LIVE_BEHIND: f64 = 40.0;
+/// So far behind its newest part a live stream plays after a jump to it: what is newer has to load first.
+pub const LIVE_DELAY: f64 = 12.0;
+/// After a jump to the edge of a live stream that did not arrive, it is opened anew.
+pub(crate) const LIVE_JUMP: Duration = Duration::from_secs(8);
 /// The speeds the menu and `<`/`>` step through.
 pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
@@ -312,13 +313,61 @@ pub fn captions_offered(state: &State, status: &mpv::Status) -> bool {
     !status.subtitles.is_empty() || (status.direct_stream && !status.idle && !state.playing_local)
 }
 
+/// A live stream that stopped although nobody stopped it: the connection was lost, or the stream is over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LiveLost {
+    tries: u32,
+    next: Instant,
+}
+
+impl LiveLost {
+    /// The next time to open the stream anew: soon at first, then once every half minute. `None` after some ten
+    /// minutes, when only the button to retry is left.
+    pub(crate) fn again(last: Option<Self>, now: Instant) -> Option<Self> {
+        let tries = last.map_or(0, |last| last.tries + 1);
+        let wait = Duration::from_secs(2 << tries.min(4)).min(Duration::from_secs(30));
+        (tries < 22).then(|| Self {
+            tries,
+            next: now + wait,
+        })
+    }
+}
+
+/// So long after a live stream was opened anew by its known address, the next time asks yt-dlp again.
+pub(crate) const LIVE_REOPENED: Duration = Duration::from_secs(30);
+
+#[test]
+fn a_lost_live_stream_is_tried_less_and_less_often_and_not_for_ever() {
+    let now = Instant::now();
+    let mut lost = LiveLost::again(None, now);
+    let mut waits = Vec::new();
+    while let Some(this) = lost {
+        waits.push((this.next - now).as_secs());
+        lost = LiveLost::again(lost, now);
+    }
+    assert_eq!(waits[..6], [2, 4, 8, 16, 30, 30]);
+    assert_eq!(waits.len(), 22);
+}
+
 /// Whether `status` is currently at the live edge of a live stream.
 pub fn at_live_edge(watching_live: bool, status: &mpv::Status) -> bool {
-    if !watching_live {
-        return false;
+    watching_live && status.behind_live().is_none()
+}
+
+/// Where a seek in a live stream goes; `None`: to its edge.
+fn live_target(status: &mpv::Status, seconds: f64) -> Option<f64> {
+    let newest = status.live_end() - LIVE_DELAY;
+    // The very first parts are gone by the time they are asked for.
+    (seconds < newest - 5.0).then(|| seconds.max(status.live_start() + 5.0))
+}
+
+/// Where to open a video again that is open: `None` is a live stream's edge, below zero is as far behind it.
+pub(crate) fn place(live: bool, status: &mpv::Status) -> Option<f64> {
+    if live {
+        status.behind_live().map(|behind| -behind)
+    } else {
+        Some(status.position.max(0.0))
     }
-    let edge = status.duration.max(status.cached_until);
-    edge <= 0.0 || edge - status.position <= LIVE_BEHIND
 }
 
 impl State {

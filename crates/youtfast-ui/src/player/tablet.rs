@@ -12,7 +12,7 @@ use youtfast_core::util;
 use youtfast_i18n::gettext as tr;
 use youtfast_mpv::{Status, VideoSurface};
 
-use super::controls::{chapter_at, seek_bar};
+use super::controls::{chapter_at, live_rewinds, seek_bar, timeline};
 use super::surface::{on_video_style, picture};
 use super::{menu, overlays};
 use crate::motion::{self, Change, Mark, Reveal};
@@ -149,7 +149,14 @@ fn follow(
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64((next - now).max(0.001)));
     }
-    let timeline = status.duration > 0.0 && !state.watching_live();
+    let live = state.watching_live();
+    let casting = state.cast.session.is_some();
+    let (first, last) = timeline(live, status);
+    let can_seek = if live {
+        !casting && status.seekable && last - first > 15.0
+    } else {
+        status.duration > 0.0
+    };
     for out in outs {
         match out {
             Out::Tap if state.player_menu != PlayerMenu::Closed => {
@@ -160,7 +167,8 @@ fn follow(
                 state.controls_until = Some(Instant::now() + CONTROLS_FOR);
             }
             Out::Skip { forward, taps } => {
-                if timeline {
+                // At the edge of a live stream there is nothing further on.
+                if can_seek && !(forward && at_live_edge(live, status)) {
                     finger.skip = Some((forward, taps, now + SKIP_NOTE));
                     actions.push(Action::SeekBy(if forward { SKIP } else { -SKIP }));
                 }
@@ -207,10 +215,10 @@ fn follow(
                 }
             }
             Out::Scrub(part) => {
-                if timeline {
+                if can_seek {
                     let from = *finger.scrub_from.get_or_insert(status.position);
-                    let to = from + f64::from(part) * reach(status.duration);
-                    state.seek_preview = Some(to.clamp(0.0, status.duration));
+                    let to = from + f64::from(part) * reach(last - first);
+                    state.seek_preview = Some(to.clamp(first, last));
                 }
             }
             Out::ScrubEnd { go } => {
@@ -468,17 +476,21 @@ fn notes(
         });
     if let (Some(from), Some(to)) = (finger.scrub_from, state.seek_preview) {
         let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 6.0), rect.max);
-        let part = (to / status.duration.max(0.001)) as f32;
+        let live = state.watching_live();
+        let (first, last) = timeline(live, status);
+        let part = ((to - first) / (last - first).max(0.001)).clamp(0.0, 1.0) as f32;
         let played = Rect::from_min_size(bar.min, vec2(bar.width() * part, bar.height()));
         ui.painter()
             .rect_filled(bar, CornerRadius::ZERO, Color32::from_white_alpha(70));
         ui.painter()
             .rect_filled(played, CornerRadius::ZERO, state.palette.accent);
-        crate::extras::seek_preview(ui, bar, state, to, actions);
+        if !live {
+            crate::extras::seek_preview(ui, bar, state, to, actions);
+        }
         let sign = if to < from { "−" } else { "+" };
         let text = format!(
             "{}   {sign}{}",
-            util::duration(to),
+            if live { live_time(last - to) } else { util::duration(to) },
             util::duration((to - from).abs())
         );
         overlays::bubble(ui, pos2(rect.center().x, rect.bottom() - 20.0), &text);
@@ -541,6 +553,49 @@ fn autoplay_switch(ui: &Ui, at: egui::Pos2, on: bool, label: &str) -> bool {
     icon.image(Color32::BLACK, 12.0)
         .paint_at(ui, Rect::from_center_size(knob, vec2(12.0, 12.0)));
     response.clicked()
+}
+
+/// How far behind its edge a place in a live stream is.
+fn live_time(behind: f64) -> String {
+    format!("−{}", util::duration(behind.max(0.0)))
+}
+
+/// Red and still at the edge of a live stream; behind it, a button that leads back.
+fn live_button(
+    ui: &mut Ui,
+    left: egui::Pos2,
+    state: &State,
+    behind: bool,
+    paused: bool,
+    actions: &mut Vec<Action>,
+) -> Rect {
+    let locale = state.settings.language;
+    let text = tr(locale, if behind { "Go to live" } else { "LIVE" });
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), theme::semibold(14.0), Color32::WHITE);
+    let size = vec2(galley.size().x + 40.0, TARGET);
+    let place = Rect::from_min_size(left - vec2(0.0, TARGET / 2.0), size);
+    let response = ui.interact(place, Id::new("tablet-live"), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, behind || paused, text.as_ref())
+    });
+    let pill = Rect::from_center_size(place.center(), vec2(size.x, 34.0));
+    let pressed = widgets::press_fade(ui, &response);
+    let (fill, dot) = if behind {
+        (Color32::from_white_alpha((46.0 + 60.0 * pressed) as u8), Color32::from_gray(190))
+    } else {
+        (Color32::from_black_alpha(110), state.palette.red)
+    };
+    ui.painter().rect_filled(pill, CornerRadius::same(17), fill);
+    ui.painter()
+        .circle_filled(pos2(pill.left() + 16.0, pill.center().y), 4.5, dot);
+    let at = pos2(pill.left() + 27.0, pill.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, Color32::WHITE);
+    if response.clicked() && (behind || paused) {
+        actions.push(Action::GoLive);
+    }
+    place
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -704,25 +759,38 @@ fn buttons(
         }
     }
     if live {
-        let badge = Rect::from_min_size(pos2(rect.left() + 16.0, strip.top()), vec2(140.0, TARGET));
+        // What a TV shows of a live stream is not known here, nor can it be steered to its edge.
+        if state.cast.session.is_some() || status.idle {
+            return;
+        }
+        let rewinds = live_rewinds(status);
+        let behind = status.behind_live().is_some();
+        let badge = live_button(ui, pos2(rect.left() + 12.0, row), state, behind, status.paused, actions);
         covered.push(badge);
-        ui.scope_builder(UiBuilder::new().max_rect(badge), |ui| {
-            let text = if at_live_edge(live, status) {
-                "Live"
-            } else {
-                "Go to live"
-            };
-            if widgets::button(
-                ui,
-                &state.palette,
-                &tr(locale, text),
-                widgets::ButtonStyle::Normal,
-            )
-            .clicked()
-            {
-                actions.push(Action::GoLive);
-            }
-        });
+        if status.paused {
+            // It falls behind while nothing else changes.
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let (first, last) = timeline(live, status);
+        let at = state.seek_preview.unwrap_or(status.position).clamp(first, last.max(first));
+        if behind || state.seek_preview.is_some() {
+            ui.painter().text(
+                pos2(badge.right() + 12.0, row),
+                egui::Align2::LEFT_CENTER,
+                live_time(last - at),
+                theme::medium(14.0),
+                Color32::WHITE,
+            );
+        }
+        if !rewinds {
+            return;
+        }
+        let bar = Rect::from_min_max(
+            pos2(rect.left() + 18.0, rect.bottom() - SEEK),
+            pos2(rect.right() - 18.0, rect.bottom()),
+        );
+        covered.push(bar);
+        seek_bar(ui, bar, state, status, actions);
         return;
     }
     let at = state.seek_preview.unwrap_or(status.position);

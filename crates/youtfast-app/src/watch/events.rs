@@ -174,6 +174,13 @@ impl App {
                     } else {
                         self.playback_report.cancel();
                         self.state.player_error = Some(failure_message(failure).into());
+                        if self.live_lost.is_some() {
+                            self.live_lost = crate::player::LiveLost::again(self.live_lost, now);
+                            if self.live_lost.is_some() {
+                                self.state.player_error =
+                                    Some("The connection to the live stream was lost. Trying again…".into());
+                            }
+                        }
                     }
                 }
                 mpv::Event::Idle => {
@@ -183,6 +190,7 @@ impl App {
                         surface.release_renderer();
                     }
                 }
+                mpv::Event::Finished if self.state.watching_live() => self.live_stopped(now),
                 mpv::Event::Finished => {
                     self.clear_sponsor_mute();
                     if let Some(video) = &self.state.watching {

@@ -90,7 +90,8 @@ impl App {
         };
         self.active_streams = None;
         self.direct_fallback = None;
-        self.playback_request = match player.reload(&video.url(), status.position, status.paused) {
+        let (place, paused) = (crate::player::place(video.live, status), status.paused);
+        self.playback_request = match player.reload(&video.url(), place, paused) {
             Ok(()) => {
                 let mut request = PlaybackRequest::new(
                     player.load_id(),

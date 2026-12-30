@@ -98,6 +98,7 @@ impl App {
         self.playback_report = history_sync::PlaybackReport::default();
         self.playback_tick = Instant::now();
         self.buffer_policy = BufferPolicy::default();
+        (self.live_jump, self.live_reopened, self.live_lost) = (None, None, None);
         self.remember_position();
         let outgoing_muted = self
             .player

@@ -14,6 +14,14 @@ pub(crate) struct DirectFallback {
 }
 
 impl DirectFallback {
+    pub(crate) fn at_live_edge(load: mpv::LoadId) -> Self {
+        Self {
+            load,
+            start: None,
+            paused: false,
+        }
+    }
+
     pub(super) fn retry(
         self,
         player: &mut Mpv,

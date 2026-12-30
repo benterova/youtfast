@@ -14,6 +14,7 @@ pub struct DirectLoad<'a> {
 impl Mpv {
     /// Opens a YouTube link (or anything else mpv plays) in place of the
     /// current video, from `start` seconds when given (where it was left).
+    /// Below zero they count from the end: of a live stream, from its edge.
     /// It plays signed out: signed in, yt-dlp offers YouTube's web clients
     /// only, which hand out little more than one 360p stream without a PO
     /// token. [`Mpv::retry_signed_in`] covers what needs the session.
@@ -83,18 +84,10 @@ impl Mpv {
         ) {
             (start, Some(browser)) => self.load_with(
                 url,
-                &format!(
-                    "start={:.3},{}",
-                    start.unwrap_or(0.0),
-                    session_option(browser)
-                ),
+                &joined([start_option(start), Some(session_option(browser))]),
             )?,
             (start, None) => {
-                let mut options = format!("start={:.3}", start.unwrap_or(0.0));
-                if quick {
-                    options.push(',');
-                    options.push_str(&quick_option());
-                }
+                let options = joined([start_option(start), quick.then(quick_option)]);
                 self.load_with(url, &options)?;
             }
         }
@@ -131,12 +124,17 @@ impl Mpv {
     /// Opens `url` again at `position`, keeping it paused or playing: how a
     /// new quality takes effect. mpv asks yt-dlp for the streams again,
     /// through the session when the video needed it.
-    pub fn reload(&mut self, url: &str, position: f64, paused: bool) -> Result<(), Error> {
-        self.current = Some((url.to_owned(), Some(position)));
-        let mut options = format!(
-            "start={position:.3},pause={}",
-            if paused || self.held() { "yes" } else { "no" }
-        );
+    ///
+    /// `position` as for [`Mpv::load`].
+    pub fn reload(
+        &mut self,
+        url: &str,
+        position: Option<f64>,
+        paused: bool,
+    ) -> Result<(), Error> {
+        self.current = Some((url.to_owned(), position));
+        let pause = if paused || self.held() { "yes" } else { "no" };
+        let mut options = joined([start_option(position), Some(format!("pause={pause}"))]);
         if self.signed_in
             && let Some(browser) = &self.cookies_from_browser
         {
@@ -147,6 +145,44 @@ impl Mpv {
             options.push_str(&quick_option());
         }
         self.load_with(url, &options)
+    }
+
+    /// Opens the live stream that is open anew at its edge, from the address that yt-dlp found for it, which holds for
+    /// hours. Asking yt-dlp again takes many times as long. False when no address is known.
+    ///
+    /// Of a stream that has ended in the meantime, only the last seconds play, not all of it from its beginning.
+    pub fn open_live_again(&mut self) -> Result<bool, Error> {
+        let Some(url) = self
+            .has_loaded_file()
+            .then(|| self.get_property("stream-open-filename"))
+            .flatten()
+            .filter(|url| !url.contains("youtube.com/watch"))
+        else {
+            return Ok(false);
+        };
+        let agent = self.get_property("user-agent").filter(|agent| !agent.is_empty());
+        let aspect = self.status.video_aspect;
+        let options = direct_load_options(&DirectLoad {
+            primary_url: &url,
+            audio_url: None,
+            user_agent: agent.as_deref(),
+            sub_files: &[],
+            start: Some(-LIVE_DELAY),
+            paused: self.held(),
+        });
+        self.load_with(&url, &options)?;
+        self.status.video_aspect = aspect;
+        self.set_paused(false)?;
+        Ok(true)
+    }
+
+    /// What is known of the live stream's place no longer counts: the next load opens it at its edge.
+    pub fn forget_live_place(&mut self) {
+        self.status.live_edge = None;
+        self.status.fell_behind = false;
+        self.status.position = 0.0;
+        self.status.duration = 0.0;
+        self.status.cached_until = 0.0;
     }
 
     /// Unloads the video when its last tab closes and discards pending playback events.
@@ -190,6 +226,30 @@ impl Mpv {
         let result: serde_json::Value = serde_json::from_str(&result).ok()?;
         result.get("stdout")?.as_str().map(str::to_owned)
     }
+}
+
+/// How far from the end a live stream is opened anew.
+const LIVE_DELAY: f64 = 12.0;
+
+/// Without a place to start, the option is left out: a live stream then opens at its edge. Zero would be the oldest part
+/// that YouTube still has, up to hours ago.
+fn start_option(start: Option<f64>) -> Option<String> {
+    start.map(|start| format!("start={start:.3}"))
+}
+
+fn joined<const N: usize>(options: [Option<String>; N]) -> String {
+    let options: Vec<String> = options.into_iter().flatten().collect();
+    options.join(",")
+}
+
+#[test]
+fn only_a_known_place_is_named_as_the_start() {
+    let quick = || Some("ytdl=yes".to_owned());
+    // YouTube's live streams begin up to hours ago; they open at their edge.
+    assert_eq!(joined([start_option(None), quick()]), "ytdl=yes");
+    assert_eq!(joined([start_option(None), None]), "");
+    assert_eq!(joined([start_option(Some(12.5)), quick()]), "start=12.500,ytdl=yes");
+    assert_eq!(joined([start_option(Some(-600.0))]), "start=-600.000");
 }
 
 /// yt-dlp's options for every load. The format sort bounds the streams to
@@ -252,7 +312,7 @@ fn direct_load_options(spec: &DirectLoad<'_>) -> String {
         "ytdl=no".to_owned(),
         format!("pause={}", if spec.paused { "yes" } else { "no" }),
     ];
-    if let Some(start) = spec.start.filter(|s| s.is_finite() && *s > 0.0) {
+    if let Some(start) = spec.start.filter(|s| s.is_finite() && *s != 0.0) {
         parts.push(format!("start={start:.3}"));
     }
     if let Some(audio) = spec.audio_url {

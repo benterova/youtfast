@@ -626,7 +626,7 @@ fn repeated_video_load_reload_stop_reclaims_rss_after_idle() {
             wait_cached(&mut player).is_some(),
             "cycle {cycle} 1080p cache did not reach {TARGET_CACHED_BYTES} bytes"
         );
-        player.reload(&str_360p, 0.1, true).unwrap();
+        player.reload(&str_360p, Some(0.1), true).unwrap();
         assert!(
             wait_video_loaded(&mut player, 640),
             "cycle {cycle} 360p reload timed out"
@@ -702,7 +702,7 @@ fn a_held_player_never_plays_and_does_what_was_asked_last_afterwards() {
         .unwrap();
     assert!(paused(&player), "a load");
     player
-        .reload("https://localhost.invalid/video", 5.0, false)
+        .reload("https://localhost.invalid/video", Some(5.0), false)
         .unwrap();
     assert!(paused(&player), "a reload");
     let spec = DirectLoad {

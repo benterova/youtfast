@@ -27,6 +27,12 @@ are the distribution record.
 
 ### Fixed
 
+- Live streams open at their live edge instead of at the oldest part that YouTube
+  still has. The live button knows how far behind the stream plays, also after a
+  pause, says so, and always leads back to the edge. Behind the edge there is a
+  seek bar where a stream can be rewound.
+- A live stream that stopped because the connection was lost starts again by
+  itself, and one that has ended is no longer called live.
 - No sound comes out of this device while it connects to a TV. Before, the video
   here played on until the TV had taken it, also one opened meanwhile. While a TV
   plays, nothing stays loaded here either.

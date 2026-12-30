@@ -100,6 +100,10 @@ pub struct App {
     playback_deferred: bool,
     /// Where a video goes on that is not loaded here: it plays on a TV, or is on its way there.
     resume_at: Option<(String, f64)>,
+    /// When a live stream was sent to its edge, until it is known to have arrived.
+    live_jump: Option<Instant>,
+    live_reopened: Option<Instant>,
+    live_lost: Option<player::LiveLost>,
     bot_checked_videos: HashSet<String>,
     surface: Option<VideoSurface>,
     /// Bumped by every request; each slot remembers its latest, so a late
