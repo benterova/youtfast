@@ -248,6 +248,7 @@ pub fn parse_details(page: &Value, id: &str) -> Details {
         comments_token,
         comment_count,
         visitor_data,
+        chat: super::live_chat::parse_offer(page),
     }
 }
 

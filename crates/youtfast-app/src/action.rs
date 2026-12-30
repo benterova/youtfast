@@ -94,6 +94,11 @@ pub enum Action {
     ExitFullscreen,
     /// The watch page between its usual layout and theater mode.
     ToggleTheater,
+    /// Show or hide the live chat, now and next time.
+    ToggleChat,
+    RetryChat,
+    /// All messages of the live chat, or those YouTube thinks best.
+    SetChatAll(bool),
     ToggleMiniPlayer,
     SetScrollMiniplayer(bool),
     /// Up to 60 frames a second, or up to 30.

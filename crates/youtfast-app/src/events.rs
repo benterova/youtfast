@@ -67,6 +67,9 @@ impl App {
                 }
             }
             Event::Details { generation, result } => self.on_details(generation, *result),
+            Event::Chat { generation, result } => {
+                self.state.chat.answer(generation, result, std::time::Instant::now());
+            }
             Event::Comments {
                 generation,
                 key,

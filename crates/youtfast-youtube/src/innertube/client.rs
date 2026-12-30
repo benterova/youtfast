@@ -362,7 +362,7 @@ impl Client {
         }
 
         let req = req.json(&payload);
-        let response = if matches!(endpoint, "search" | "browse" | "next" | "guide") {
+        let response = if matches!(endpoint, "search" | "browse" | "next" | "guide" | "live_chat/get_live_chat") {
             self.ask(req).await?
         } else {
             req.send().await?

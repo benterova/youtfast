@@ -10,6 +10,10 @@ are the distribution record.
 
 ### Added
 
+- Live chat beside a live stream or premiere on a tablet: next to the video, also in
+  full screen, or under it when the tablet is upright. With channel emoji, badges,
+  Super Chats, memberships and the pinned message, and a choice between top chat and
+  all messages. It can be read, not written in.
 - On a tablet the video follows the finger between its page, the corner and full
   screen, and goes on at the speed of the finger. Pages, menus, sheets, player
   controls and thumbnails enter and leave smoothly, and lists close the gap of a

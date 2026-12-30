@@ -62,6 +62,14 @@ pub(super) async fn comments(
     });
 }
 
+pub(super) async fn live_chat(context: &Context, generation: u64, token: String) {
+    let result = innertube::live_chat(&context.rp, &token).await;
+    if let Err(error) = &result {
+        log::warn!("loading the live chat failed: {error}");
+    }
+    context.send(Event::Chat { generation, result });
+}
+
 pub(super) async fn segments(context: &Context, id: String) {
     let lookup = id.clone();
     match tokio::task::spawn_blocking(move || youtfast_youtube::sponsorblock::segments(&lookup))

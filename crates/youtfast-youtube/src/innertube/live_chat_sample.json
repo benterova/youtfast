@@ -1,0 +1,473 @@
+{
+ "continuationContents": {
+  "liveChatContinuation": {
+   "continuations": [
+    {
+     "invalidationContinuationData": {
+      "timeoutMs": 10000,
+      "continuation": "NEXT"
+     }
+    }
+   ],
+   "actions": [
+    {
+     "clickTrackingParams": "x",
+     "addChatItemAction": {
+      "item": {
+       "liveChatTextMessageRenderer": {
+        "id": "m1",
+        "authorName": {
+         "simpleText": "@ana"
+        },
+        "authorExternalChannelId": "UCana",
+        "authorPhoto": {
+         "thumbnails": [
+          {
+           "url": "https://yt4.ggpht.com/ana=s32",
+           "width": 32,
+           "height": 32
+          },
+          {
+           "url": "https://yt4.ggpht.com/ana=s64",
+           "width": 64,
+           "height": 64
+          }
+         ]
+        },
+        "authorBadges": [
+         {
+          "liveChatAuthorBadgeRenderer": {
+           "icon": {
+            "iconType": "MODERATOR"
+           },
+           "tooltip": "Moderator"
+          }
+         },
+         {
+          "liveChatAuthorBadgeRenderer": {
+           "customThumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://yt3.ggpht.com/badge=s16",
+              "width": 16,
+              "height": 16
+             },
+             {
+              "url": "https://yt3.ggpht.com/badge=s32",
+              "width": 32,
+              "height": 32
+             }
+            ]
+           },
+           "tooltip": "Member (6 months)"
+          }
+         }
+        ],
+        "message": {
+         "runs": [
+          {
+           "text": "hello "
+          },
+          {
+           "text": "world "
+          },
+          {
+           "emoji": {
+            "emojiId": "UCx/wave",
+            "shortcuts": [
+             ":_wave:"
+            ],
+            "isCustomEmoji": true,
+            "image": {
+             "thumbnails": [
+              {
+               "url": "https://yt3.ggpht.com/wave=w24",
+               "width": 24,
+               "height": 24
+              },
+              {
+               "url": "https://yt3.ggpht.com/wave=w48",
+               "width": 48,
+               "height": 48
+              }
+             ]
+            }
+           }
+          },
+          {
+           "emoji": {
+            "emojiId": "🔥",
+            "shortcuts": [
+             ":fire:"
+            ],
+            "image": {
+             "thumbnails": [
+              {
+               "url": "https://fonts.gstatic.com/fire.png"
+              }
+             ]
+            }
+           }
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "x"
+     }
+    },
+    {
+     "clickTrackingParams": "x",
+     "addChatItemAction": {
+      "item": {
+       "liveChatPaidMessageRenderer": {
+        "id": "s1",
+        "authorName": {
+         "simpleText": "@bo"
+        },
+        "authorExternalChannelId": "UCbo",
+        "authorPhoto": {
+         "thumbnails": [
+          {
+           "url": "https://yt4.ggpht.com/bo=s32",
+           "width": 32,
+           "height": 32
+          },
+          {
+           "url": "https://yt4.ggpht.com/bo=s64",
+           "width": 64,
+           "height": 64
+          }
+         ]
+        },
+        "purchaseAmountText": {
+         "simpleText": "€5.00"
+        },
+        "headerBackgroundColor": 4278239141,
+        "headerTextColor": 4278190080,
+        "bodyBackgroundColor": 4280150454,
+        "bodyTextColor": 4278190080,
+        "message": {
+         "runs": [
+          {
+           "text": "great stream"
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "x"
+     }
+    },
+    {
+     "clickTrackingParams": "x",
+     "addChatItemAction": {
+      "item": {
+       "liveChatPaidStickerRenderer": {
+        "id": "k1",
+        "authorName": {
+         "simpleText": "@cy"
+        },
+        "authorExternalChannelId": "UCcy",
+        "authorPhoto": {
+         "thumbnails": [
+          {
+           "url": "https://yt4.ggpht.com/cy=s32",
+           "width": 32,
+           "height": 32
+          },
+          {
+           "url": "https://yt4.ggpht.com/cy=s64",
+           "width": 64,
+           "height": 64
+          }
+         ]
+        },
+        "purchaseAmountText": {
+         "simpleText": "$2.00"
+        },
+        "moneyChipBackgroundColor": 4280191205,
+        "moneyChipTextColor": 4294967295,
+        "backgroundColor": 4279592384,
+        "authorNameTextColor": 3019898879,
+        "sticker": {
+         "thumbnails": [
+          {
+           "url": "//lh3.googleusercontent.com/sticker",
+           "width": 144,
+           "height": 144
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "x"
+     }
+    },
+    {
+     "clickTrackingParams": "x",
+     "addChatItemAction": {
+      "item": {
+       "liveChatMembershipItemRenderer": {
+        "id": "j1",
+        "authorName": {
+         "simpleText": "@di"
+        },
+        "authorExternalChannelId": "UCdi",
+        "authorPhoto": {
+         "thumbnails": [
+          {
+           "url": "https://yt4.ggpht.com/di=s32",
+           "width": 32,
+           "height": 32
+          },
+          {
+           "url": "https://yt4.ggpht.com/di=s64",
+           "width": 64,
+           "height": 64
+          }
+         ]
+        },
+        "headerSubtext": {
+         "runs": [
+          {
+           "text": "Welcome to "
+          },
+          {
+           "text": "the club"
+          },
+          {
+           "text": "!"
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "x"
+     }
+    },
+    {
+     "clickTrackingParams": "x",
+     "addChatItemAction": {
+      "item": {
+       "liveChatSponsorshipsGiftPurchaseAnnouncementRenderer": {
+        "id": "g1",
+        "authorExternalChannelId": "UCgil",
+        "header": {
+         "liveChatSponsorshipsHeaderRenderer": {
+          "authorName": {
+           "simpleText": "@gil"
+          },
+          "authorPhoto": {
+           "thumbnails": [
+            {
+             "url": "https://yt4.ggpht.com/gil=s32",
+             "width": 32,
+             "height": 32
+            },
+            {
+             "url": "https://yt4.ggpht.com/gil=s64",
+             "width": 64,
+             "height": 64
+            }
+           ]
+          },
+          "primaryText": {
+           "runs": [
+            {
+             "text": "Gifted "
+            },
+            {
+             "text": "5"
+            },
+            {
+             "text": " memberships"
+            }
+           ]
+          }
+         }
+        }
+       }
+      },
+      "clientId": "x"
+     }
+    },
+    {
+     "clickTrackingParams": "x",
+     "addChatItemAction": {
+      "item": {
+       "liveChatViewerEngagementMessageRenderer": {
+        "id": "n1",
+        "message": {
+         "runs": [
+          {
+           "text": "Welcome to live chat!"
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "x"
+     }
+    },
+    {
+     "clickTrackingParams": "x",
+     "addChatItemAction": {
+      "item": {
+       "liveChatPlaceholderItemRenderer": {
+        "id": "p1"
+       }
+      },
+      "clientId": "x"
+     }
+    },
+    {
+     "replaceChatItemAction": {
+      "targetItemId": "p1",
+      "replacementItem": {
+       "liveChatTextMessageRenderer": {
+        "id": "p1",
+        "authorName": {
+         "simpleText": "@eve"
+        },
+        "authorExternalChannelId": "UCeve",
+        "authorPhoto": {
+         "thumbnails": [
+          {
+           "url": "https://yt4.ggpht.com/eve=s32",
+           "width": 32,
+           "height": 32
+          },
+          {
+           "url": "https://yt4.ggpht.com/eve=s64",
+           "width": 64,
+           "height": 64
+          }
+         ]
+        },
+        "message": {
+         "runs": [
+          {
+           "text": "late"
+          }
+         ]
+        }
+       }
+      }
+     }
+    },
+    {
+     "removeChatItemAction": {
+      "targetItemId": "m1"
+     }
+    },
+    {
+     "removeChatItemByAuthorAction": {
+      "externalChannelId": "UCana"
+     }
+    },
+    {
+     "addBannerToLiveChatCommand": {
+      "bannerRenderer": {
+       "liveChatBannerRenderer": {
+        "header": {
+         "liveChatBannerHeaderRenderer": {
+          "text": {
+           "runs": [
+            {
+             "text": "Pinned by "
+            },
+            {
+             "text": "@host"
+            }
+           ]
+          }
+         }
+        },
+        "contents": {
+         "liveChatTextMessageRenderer": {
+          "id": "b1",
+          "authorName": {
+           "simpleText": "@host"
+          },
+          "authorExternalChannelId": "UChost",
+          "authorPhoto": {
+           "thumbnails": [
+            {
+             "url": "https://yt4.ggpht.com/host=s32",
+             "width": 32,
+             "height": 32
+            },
+            {
+             "url": "https://yt4.ggpht.com/host=s64",
+             "width": 64,
+             "height": 64
+            }
+           ]
+          },
+          "authorBadges": [
+           {
+            "liveChatAuthorBadgeRenderer": {
+             "icon": {
+              "iconType": "OWNER"
+             }
+            }
+           }
+          ],
+          "message": {
+           "runs": [
+            {
+             "text": "the rules"
+            }
+           ]
+          }
+         }
+        },
+        "actionId": "b1"
+       }
+      }
+     }
+    },
+    {
+     "removeBannerForLiveChatCommand": {
+      "targetActionId": "b1"
+     }
+    },
+    {
+     "addLiveChatTickerItemAction": {
+      "item": {},
+      "durationSec": "60"
+     }
+    }
+   ],
+   "header": {
+    "liveChatHeaderRenderer": {
+     "viewSelector": {
+      "sortFilterSubMenuRenderer": {
+       "subMenuItems": [
+        {
+         "title": "Top chat",
+         "selected": true,
+         "continuation": {
+          "reloadContinuationData": {
+           "continuation": "TOP"
+          }
+         }
+        },
+        {
+         "title": "Live chat",
+         "selected": false,
+         "continuation": {
+          "reloadContinuationData": {
+           "continuation": "ALL"
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

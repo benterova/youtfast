@@ -201,6 +201,7 @@ mod accounts;
 mod action;
 mod apply;
 pub mod cast;
+pub mod chat;
 pub mod dearrow;
 mod device_sync;
 mod downloads;

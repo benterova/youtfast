@@ -318,6 +318,11 @@ pub enum Command {
         allow_probe: bool,
         visitor_data: Option<String>,
     },
+    /// The next answer of a live chat.
+    LoadChat {
+        generation: u64,
+        token: String,
+    },
     ImportTakeout {
         picked: Picked,
         revision: u64,
@@ -467,6 +472,10 @@ pub enum Event {
     Details {
         generation: u64,
         result: Box<Result<youtfast_core::model::Details, String>>,
+    },
+    Chat {
+        generation: u64,
+        result: Result<youtfast_core::chat::ChatPage, String>,
     },
     Comments {
         generation: u64,
@@ -663,6 +672,9 @@ impl Event {
                 result: Err(error), ..
             }
             | Self::Comments {
+                result: Err(error), ..
+            }
+            | Self::Chat {
                 result: Err(error), ..
             }
             | Self::Rating {

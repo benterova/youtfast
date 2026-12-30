@@ -20,6 +20,7 @@ fn mini() -> Rect {
 fn scene(watch: Option<&str>, full: bool) -> Scene<'_> {
     Scene {
         window: WINDOW,
+        whole: WINDOW,
         watch,
         full,
         video: VIDEO,

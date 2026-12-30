@@ -192,6 +192,12 @@ impl App {
             Action::SetVolume(volume) => self.set_volume(ctx, volume),
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.state.fullscreen),
             Action::ExitFullscreen => self.set_fullscreen(ctx, false),
+            Action::ToggleChat => {
+                self.state.settings.live_chat = !self.state.settings.live_chat;
+                self.save_settings();
+            }
+            Action::RetryChat => self.state.chat.retry(),
+            Action::SetChatAll(all) => self.state.chat.choose(all),
             Action::ToggleTheater => {
                 self.state.settings.theater = !self.state.settings.theater;
                 self.save_settings();

@@ -3,6 +3,7 @@
 //! description, chapters and comments, and the Up next pane beside them.
 
 mod actions;
+mod chat;
 mod comments;
 mod heights;
 mod layout;
@@ -16,7 +17,7 @@ use layout::{
 };
 use queue::{queue, related, up_next};
 use shorts::shorts;
-pub(crate) use tablet::{fullscreen_tablet, show_tablet};
+pub(crate) use tablet::{fullscreen_tablet, place, show_tablet};
 use video::{about_video, video_pane};
 
 use egui::{

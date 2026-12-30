@@ -103,9 +103,10 @@ pub(crate) fn show(
         &ctx,
         &journey::Scene {
             window,
+            whole: layout::whole(window, state.chat_open()).0,
             watch: video.map(|video| video.id.as_str()),
             full: watch && state.fullscreen,
-            video: layout::watch(window, state.settings.theater).video,
+            video: watch::place(window, state).video,
             mini: (watch || mini_open(state, status)).then(|| mini_place(&ctx)),
         },
     );

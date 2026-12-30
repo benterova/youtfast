@@ -215,6 +215,7 @@ pub struct State {
     pub details: Fetch<Details>,
     /// The comments loaded so far.
     pub comments: Fetch<Vec<CommentRow>>,
+    pub chat: crate::chat::Chat,
     /// The next comments page's token.
     pub comments_next: Option<String>,
     /// The next comments page on its way, or its error; a double click on

@@ -32,6 +32,9 @@ pub(super) async fn handle(command: Command, context: Context) {
             id,
             language,
         } => media::extras(&context, generation, id, language).await,
+        Command::LoadChat { generation, token } => {
+            media::live_chat(&context, generation, token).await;
+        }
         Command::LoadComments {
             generation,
             key,

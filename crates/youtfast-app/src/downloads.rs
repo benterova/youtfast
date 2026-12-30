@@ -310,6 +310,7 @@ impl State {
             comments_token: None,
             comment_count: None,
             visitor_data: None,
+            chat: youtfast_core::chat::ChatOffer::None,
         })
     }
 

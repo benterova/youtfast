@@ -52,6 +52,8 @@ struct Tapped {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Scene<'a> {
     pub(crate) window: Rect,
+    /// The part of the window the video has on the whole screen.
+    pub(crate) whole: Rect,
     /// The watch page is shown, with this video.
     pub(crate) watch: Option<&'a str>,
     pub(crate) full: bool,
@@ -72,6 +74,7 @@ pub(crate) struct Journey {
     pull: Option<Pull>,
     tapped: Option<Tapped>,
     window: Rect2,
+    whole: Rect2,
     layout: Rect2,
     /// The place of the video on the page before anything is scrolled.
     place: Rect2,
@@ -172,6 +175,7 @@ impl Journey {
     fn arrive(&mut self, scene: &Scene<'_>, now: f64) {
         let turned = self.window.0 != scene.window;
         self.window = Rect2(scene.window);
+        self.whole = Rect2(scene.whole);
         let before = std::mem::replace(&mut self.place, Rect2(scene.video)).0;
         // Theatre mode: the video goes on from where it is to its larger or smaller place.
         let on = self.seen.as_ref().is_some_and(|(video, _)| video.is_some());
@@ -418,7 +422,7 @@ impl Journey {
     /// The place of the video's controls as they were laid out in this frame.
     pub(crate) fn layout_or_window(&self) -> Rect {
         if self.seen.as_ref().is_some_and(|(_, full)| *full) {
-            self.window.0
+            self.whole.0
         } else {
             self.layout.0
         }
@@ -448,8 +452,8 @@ impl Journey {
     /// picture of this `aspect`.
     pub(crate) fn shown(&self, aspect: f32) -> (Rect, Vec2) {
         if self.full.at > 0.0 || self.full.moving() {
-            let rect = lerp_rect(self.layout.0, self.window.0, self.full.at);
-            return (rect, fit(self.window.0, aspect).size());
+            let rect = lerp_rect(self.layout.0, self.whole.0, self.full.at);
+            return (rect, fit(self.whole.0, aspect).size());
         }
         (self.video(self.layout.0), fit(self.layout.0, aspect).size())
     }

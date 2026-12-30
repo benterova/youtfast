@@ -9,6 +9,7 @@ use youtfast_core::util;
 use youtfast_i18n::gettext as tr;
 use youtfast_mpv::{Status, VideoSurface};
 
+use super::chat;
 use super::comments::comments;
 use super::queue::queue;
 use super::video::details;
@@ -22,6 +23,11 @@ const NARROW: f32 = 8.0;
 const HEADING: f32 = 56.0;
 /// The narrowest card of a video. Two fit an upright tablet.
 const CARD: f32 = 300.0;
+
+/// The places on the page. In theatre mode the column would be far below the video: a chat takes it out of that.
+pub(crate) fn place(window: Rect, state: &State) -> layout::Watch {
+    layout::watch(window, state.settings.theater && !state.chat_open())
+}
 
 pub(crate) fn show_tablet(
     ui: &mut Ui,
@@ -37,7 +43,7 @@ pub(crate) fn show_tablet(
         .frame(egui::Frame::new())
         .show(ui, |ui| {
             let window = ui.max_rect();
-            let place = layout::watch(window, state.settings.theater);
+            let place = place(window, state);
             // Upright, everything is under the video, which stays: there the comments open in place of the rest.
             let Some(side) = place.side else {
                 player::player_tablet(ui, place.video, state, status, surface, false, actions);
@@ -81,13 +87,28 @@ pub(crate) fn show_tablet(
                     player::player_tablet(ui, video, state, status, surface, false, actions);
                 });
             });
-            part(ui, side, |ui| {
+            let open = state.chat_open();
+            let chat = Reveal::new("tablet-chat", open)
+                .from(vec2(side.width(), 0.0))
+                .times(PAGE, PAGE * 0.8)
+                .solid();
+            if !chat.there(ui.ctx()) {
+                part(ui, side, |ui| {
                 ScrollArea::vertical()
                     .id_salt(("tablet-side", &watching.id))
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        inset(ui, NARROW, |ui| suggestions(ui, state, actions));
+                        inset(ui, NARROW, |ui| {
+                            if !open && chat::card(ui, state) {
+                                actions.push(Action::ToggleChat);
+                            }
+                            suggestions(ui, state, actions);
+                        });
                     });
+                });
+            }
+            part(ui, side, |ui| {
+                chat.show(ui, |ui| chat::panel(ui, state, actions));
             });
         });
 }
@@ -103,8 +124,19 @@ pub(crate) fn fullscreen_tablet(
     egui::CentralPanel::default()
         .frame(egui::Frame::new())
         .show(ui, |ui| {
-            let rect = ui.max_rect();
-            player::player_tablet(ui, rect, state, status, surface, true, actions);
+            let open = state.chat_open();
+            let (video, _) = layout::whole(ui.max_rect(), open);
+            player::player_tablet(ui, video, state, status, surface, true, actions);
+            let (_, Some(side)) = layout::whole(ui.max_rect(), true) else {
+                return;
+            };
+            let chat = Reveal::new("tablet-chat-whole", open)
+                .from(vec2(side.width(), 0.0))
+                .times(PAGE, PAGE * 0.8)
+                .solid();
+            part(ui, side, |ui| {
+                chat.show(ui, |ui| chat::panel(ui, state, actions));
+            });
         });
 }
 
@@ -130,7 +162,12 @@ fn under_video(
     status: Option<&Status>,
     actions: &mut Vec<Action>,
 ) {
-    let open = state.tablet.comments.as_deref() == Some(watching.id.as_str());
+    let chat = state.chat_open();
+    if chat {
+        state.tablet.comments = None;
+    }
+    let comments = state.tablet.comments.as_deref() == Some(watching.id.as_str());
+    let open = chat || comments;
     let room = ui.max_rect();
     let ctx = ui.ctx().clone();
     let covered = Id::new("tablet-under-comments");
@@ -142,7 +179,8 @@ fn under_video(
         let mark = Mark::new(ui);
         about(&mut ui.new_child(UiBuilder::new().max_rect(room)), state, watching, status, actions);
         // It was tapped: the sheet comes over what is shown now.
-        if state.tablet.comments.is_some() {
+        let chat = actions.iter().any(|action| matches!(action, Action::ToggleChat));
+        if state.tablet.comments.is_some() || chat {
             let shapes = mark.copy(&ctx);
             ctx.data_mut(|data| data.insert_temp(covered, shapes));
             ctx.request_repaint();
@@ -155,7 +193,12 @@ fn under_video(
     sheet.show(ui, |ui| {
         ui.painter()
             .rect_filled(room, CornerRadius::ZERO, state.palette.window);
-        comments_panel(ui, state, watching, actions);
+        if chat {
+            let mut part = ui.new_child(UiBuilder::new().max_rect(room));
+            chat::panel(&mut part, state, actions);
+        } else {
+            comments_panel(ui, state, watching, actions);
+        }
     });
 }
 
@@ -172,6 +215,12 @@ fn about(
     page.show(ui, |ui| {
         inset(ui, MARGIN, |ui| {
             details(ui, state, watching, status, actions);
+            if state.has_chat() || state.chat_off().is_some() {
+                ui.add_space(12.0);
+                if chat::card(ui, state) {
+                    actions.push(Action::ToggleChat);
+                }
+            }
             if comments_card(ui, state) {
                 state.tablet.comments = Some(watching.id.clone());
             }

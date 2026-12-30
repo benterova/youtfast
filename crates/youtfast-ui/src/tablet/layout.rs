@@ -66,6 +66,18 @@ pub fn watch(window: Rect, theatre: bool) -> Watch {
     }
 }
 
+/// The places of the video and of the chat beside it on the whole screen. Without a chat, or room for one, the video has
+/// all of it.
+pub fn whole(window: Rect, chat: bool) -> (Rect, Option<Rect>) {
+    if !chat || !wide(window.size()) {
+        return (window, None);
+    }
+    let split = window.right() - SIDE;
+    let video = Rect::from_min_max(window.min, pos2(split, window.bottom()));
+    let chat = Rect::from_min_max(pos2(split, window.top()), window.max);
+    (video, Some(chat))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +101,16 @@ mod tests {
         assert_eq!(watch.video.width(), 1280.0);
         assert_eq!(watch.video.height(), 684.0);
         assert!(watch.scrolls);
+    }
+
+    #[test]
+    fn the_chat_does_not_cover_a_video_on_the_whole_screen() {
+        let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 800.0));
+        let (video, chat) = whole(window, true);
+        assert_eq!((video.width(), chat.unwrap().left()), (900.0, 900.0));
+        assert_eq!(whole(window, false), (window, None));
+        let upright = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 1280.0));
+        assert_eq!(whole(upright, true), (upright, None));
     }
 
     #[test]

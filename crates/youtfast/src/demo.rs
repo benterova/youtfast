@@ -109,6 +109,66 @@ pub fn run(cli: &crate::Cli) -> eframe::Result {
     )
 }
 
+/// Every kind of message there is, all of it made up.
+fn live_chat(state: &mut State) {
+    use youtfast_core::chat::{ChatAction, ChatItem, ChatKind, ChatPiece, PaidColors};
+    let item = |id: &str, author: &str, text: &str, kind: ChatKind| ChatItem {
+        id: id.into(),
+        author: author.into(),
+        pieces: (!text.is_empty())
+            .then(|| ChatPiece::Text(text.into()))
+            .into_iter()
+            .collect(),
+        kind,
+        ..ChatItem::default()
+    };
+    let paid = |amount: &str, colors| ChatKind::Paid {
+        amount: amount.into(),
+        colors,
+        sticker: None,
+    };
+    let red = PaidColors {
+        head: 0xffd0_0000,
+        head_text: 0xffff_ffff,
+        body: 0xffe6_2117,
+        body_text: 0xffff_ffff,
+    };
+    let owner = ChatItem {
+        owner: true,
+        verified: true,
+        ..item("1", "@host", "Good evening, everyone", ChatKind::Message)
+    };
+    let moderator = ChatItem {
+        moderator: true,
+        ..item("2", "@moderator", "Please be kind to each other", ChatKind::Message)
+    };
+    let member = ChatItem {
+        member: true,
+        ..item("3", "@member", "Here since the first stream", ChatKind::Message)
+    };
+    let long = "This is a pinned message that is long enough for three lines, so that it is cut after two of them until somebody taps on it.";
+    let pin = ChatItem {
+        id: "pin".into(),
+        ..item("", "@host", long, ChatKind::Message)
+    };
+    let items = [
+        item("0", "", "Welcome to live chat! Messages here are made up.", ChatKind::Notice),
+        owner,
+        moderator,
+        member,
+        item("4", "@viewer", "What is this song called?", ChatKind::Message),
+        item("5", "@generous", "Thank you for the stream", paid("€5.00", PaidColors::default())),
+        item("6", "@very-generous", "", paid("$100.00", red)),
+        item("7", "@new-member", "", ChatKind::Member("Welcome to the club!".into())),
+        item("8", "@old-member", "Two years already", ChatKind::Member("Member for 24 months".into())),
+    ];
+    let actions = items.into_iter().map(ChatAction::Add).chain([ChatAction::Pin(pin)]);
+    state.chat.show(actions);
+    if let Some(video) = &mut state.watching {
+        video.live = true;
+    }
+}
+
 pub(crate) fn fixture(page: &str) -> State {
     let channel = Channel {
         id: "UCsynthetic".into(),
@@ -207,7 +267,7 @@ pub(crate) fn fixture(page: &str) -> State {
     );
     state.mini_closed = true;
     state.view = match page {
-        "watch" | "transcript" | "shorts" | "fullscreen" | "theater" | "cast"
+        "watch" | "livechat" | "transcript" | "shorts" | "fullscreen" | "theater" | "cast"
         | "cast-connected" | "cast-playing" | "cast-missing" | "player-error"
         | "player-opening" => View::Watch,
         "results" => View::Results,
@@ -272,6 +332,9 @@ pub(crate) fn fixture(page: &str) -> State {
     state.recent_searches = vec!["rust".into(), "egui".into(), "libmpv".into()];
     state.transcript_open = page == "transcript";
     state.transcript_follow = true;
+    if page == "livechat" {
+        live_chat(&mut state);
+    }
     if page == "loading" {
         state.for_you = Listing::Loading;
     }
@@ -380,7 +443,7 @@ impl eframe::App for Demo {
                             Request::CheckSponsor { .. } => {
                                 Reply::SponsorChecked(Ok(Default::default()))
                             }
-                            Request::Disconnect => Reply::Disconnected,
+                            Request::Disconnect | Request::End { .. } => Reply::Disconnected,
                             Request::FindYouTube(host) => Reply::Devices(Ok(vec![Device {
                                 host,
                                 name: "Demo Samsung TV".into(),
@@ -589,6 +652,7 @@ impl eframe::App for Demo {
                 Action::ToggleAudioOnly => {
                     self.state.audio_only = !self.state.audio_only;
                 }
+                Action::ToggleChat => self.state.settings.live_chat = !self.state.settings.live_chat,
                 Action::ToggleTheater => self.state.settings.theater = !self.state.settings.theater,
                 Action::ToggleFullscreen => {
                     self.state.fullscreen = !self.state.fullscreen;

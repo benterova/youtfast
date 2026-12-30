@@ -173,6 +173,7 @@ fn watch() -> State {
         avatar: None,
     };
     state.details = Fetch::Ready(Details {
+        chat: youtfast_core::chat::ChatOffer::None,
         id: watching.id.clone(),
         title: watching.title.clone(),
         channel,

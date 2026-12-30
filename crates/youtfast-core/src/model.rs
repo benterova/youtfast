@@ -316,6 +316,7 @@ pub struct Details {
     pub comment_count: Option<u64>,
     /// Needed to fetch comments.
     pub visitor_data: Option<String>,
+    pub chat: crate::chat::ChatOffer,
 }
 
 /// A comment on the video, or a reply to one.

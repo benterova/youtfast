@@ -94,6 +94,7 @@ impl eframe::App for App {
         }
         self.playback_tick(ctx);
         self.tablet_tick(ctx);
+        self.chat_tick(ctx);
         self.prefetch_playlist();
         self.suggest_tick(ctx);
         self.search_tick(ctx);

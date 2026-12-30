@@ -745,7 +745,15 @@ fn buttons(
     if button(ui, pos2(right, row), icon, 22.0, hint, false) {
         actions.push(Action::ToggleFullscreen);
     }
-    if !full && crate::tablet::layout::wide(ui.ctx().content_rect().size()) {
+    let wide = crate::tablet::layout::wide(ui.ctx().content_rect().size());
+    if state.has_chat() && (wide || !full) {
+        right -= TARGET + 4.0;
+        let on = state.chat_open();
+        if button(ui, pos2(right, row), Icon::MessageSquare, 22.0, "Live chat", on) {
+            actions.push(Action::ToggleChat);
+        }
+    }
+    if !full && wide {
         right -= TARGET + 4.0;
         if button(
             ui,

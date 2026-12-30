@@ -22,11 +22,13 @@ mod discovery;
 mod edit;
 mod history_sync;
 mod home;
+mod live_chat;
 pub mod items;
 mod playlist;
 pub mod rss;
 pub mod watch;
 
+pub use live_chat::live_chat;
 pub use channel::{
     ChannelVideoTab, channel_about, channel_header_counts, channel_order_token,
     channel_playlists_page, channel_tab, channel_tab_params,

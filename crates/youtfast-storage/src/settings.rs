@@ -132,6 +132,9 @@ pub struct Settings {
     /// rest under it.
     #[serde(default)]
     pub theater: bool,
+    /// The live chat is open beside a live stream.
+    #[serde(default = "on")]
+    pub live_chat: bool,
     /// Show the mini player when the watch page's video scrolls out of view.
     #[serde(default)]
     pub scroll_miniplayer: bool,
@@ -228,6 +231,7 @@ impl Default for Settings {
             desktop_notifications: on(),
             alerts_every_minutes: default_alerts_every(),
             theater: false,
+            live_chat: true,
             scroll_miniplayer: false,
             sidebar_collapsed: false,
             sidebar: default_sidebar(),

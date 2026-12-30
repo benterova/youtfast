@@ -3,6 +3,7 @@
 //! link parsing ([`links`]) and the fixed messages external errors become
 //! ([`privacy`]). Nothing here performs IO or draws.
 
+pub mod chat;
 pub mod download;
 pub mod links;
 pub mod model;
